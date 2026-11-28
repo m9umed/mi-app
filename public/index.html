@@ -1,1 +1,628 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mi - تواصل بلا حدود</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        :root {
+            --bg-main: #000000;
+            --bg-card: #121212;
+            --bg-elevated: #1e1e1e;
+            --border-color: #262626;
+            --text-primary: #f5f5f5;
+            --text-secondary: #a8a8a8;
+            --accent: #0095f6;
+            --accent-hover: #1877f2;
+            --danger: #ed4956;
+            --success: #2ecc71;
+            --story-gradient: linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%);
+            --ripple-color: rgba(255, 255, 255, 0.18);
+        }
 
+        [data-theme="light"] {
+            --bg-main: #fafafa;
+            --bg-card: #ffffff;
+            --bg-elevated: #efefef;
+            --border-color: #dbdbdb;
+            --text-primary: #262626;
+            --text-secondary: #737373;
+            --ripple-color: rgba(0, 0, 0, 0.12);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Cairo', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background-color: var(--bg-main);
+            color: var(--text-primary);
+            overflow-x: hidden;
+            transition: background-color 0.25s, color 0.25s;
+        }
+
+        /* تأثير الضغط الشفاف */
+        .pressable {
+            position: relative;
+            overflow: hidden;
+            cursor: pointer;
+            transition: transform 0.12s ease, opacity 0.15s ease;
+        }
+        .pressable:active {
+            transform: scale(0.97);
+        }
+        .ripple {
+            position: absolute;
+            border-radius: 50%;
+            background: var(--ripple-color);
+            transform: scale(0);
+            animation: ripple-anim 0.55s linear;
+            pointer-events: none;
+        }
+        @keyframes ripple-anim {
+            to { transform: scale(4); opacity: 0; }
+        }
+
+        .hidden { display: none !important; }
+
+        /* شاشة الدخول وإنشاء الحساب */
+        .auth-wrapper {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .auth-box {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 400px;
+            padding: 32px 24px;
+            text-align: center;
+        }
+        .brand-logo {
+            font-size: 42px;
+            font-weight: 800;
+            background: var(--story-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 8px;
+            letter-spacing: -1px;
+        }
+        .input-group {
+            margin-bottom: 14px;
+            text-align: right;
+        }
+        .input-group label {
+            display: block;
+            font-size: 13px;
+            color: var(--text-secondary);
+            margin-bottom: 5px;
+        }
+        input, textarea, select {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-elevated);
+            color: var(--text-primary);
+            font-size: 14px;
+            outline: none;
+        }
+        input:focus, textarea:focus {
+            border-color: var(--accent);
+        }
+        .btn {
+            width: 100%;
+            padding: 12px;
+            border-radius: 10px;
+            border: none;
+            font-weight: 700;
+            font-size: 15px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        .btn-primary { background: var(--accent); color: #fff; }
+        .btn-secondary { background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-color); }
+        .btn-danger { background: var(--danger); color: #fff; }
+        .btn-success { background: var(--success); color: #fff; }
+        .btn-sm { padding: 6px 12px; font-size: 12px; width: auto; }
+
+        .avatar-upload-preview {
+            width: 86px;
+            height: 86px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px dashed var(--accent);
+            margin: 0 auto 10px;
+            display: block;
+            background: var(--bg-elevated);
+        }
+
+        /* الهيكل الرئيسي للتطبيق */
+        .app-container {
+            max-width: 520px;
+            margin: 0 auto;
+            min-height: 100vh;
+            padding-bottom: 70px;
+            border-left: 1px solid var(--border-color);
+            border-right: 1px solid var(--border-color);
+            background: var(--bg-main);
+        }
+
+        /* الشريط العلوي */
+        .top-header {
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            background: var(--bg-card);
+            border-bottom: 1px solid var(--border-color);
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+        .icon-btn {
+            background: none;
+            border: none;
+            color: var(--text-primary);
+            font-size: 21px;
+            position: relative;
+            padding: 6px;
+            border-radius: 50%;
+        }
+        .red-dot {
+            position: absolute;
+            top: 4px;
+            right: 4px;
+            width: 10px;
+            height: 10px;
+            background: var(--danger);
+            border-radius: 50%;
+            border: 2px solid var(--bg-card);
+        }
+
+        /* شريط القصص */
+        .stories-bar {
+            display: flex;
+            gap: 14px;
+            padding: 14px 16px;
+            overflow-x: auto;
+            border-bottom: 1px solid var(--border-color);
+            scrollbar-width: none;
+        }
+        .stories-bar::-webkit-scrollbar { display: none; }
+        .story-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-width: 72px;
+            text-align: center;
+        }
+        .story-ring {
+            padding: 3px;
+            border-radius: 50%;
+            background: var(--story-gradient);
+            position: relative;
+        }
+        .story-ring.seen {
+            background: var(--border-color);
+        }
+        .story-ring.no-story {
+            background: transparent;
+            border: 1px solid var(--border-color);
+        }
+        .story-avatar {
+            width: 62px;
+            height: 62px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px solid var(--bg-main);
+            display: block;
+        }
+        .add-story-badge {
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            background: var(--accent);
+            color: #fff;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            border: 2px solid var(--bg-main);
+        }
+        .story-username {
+            font-size: 11px;
+            margin-top: 5px;
+            max-width: 70px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* المنشورات */
+        .post-card {
+            border-bottom: 1px solid var(--border-color);
+            background: var(--bg-card);
+            margin-bottom: 8px;
+        }
+        .post-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 14px;
+        }
+        .post-user-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .avatar-sm {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            object-fit: cover;
+        }
+        .post-media {
+            width: 100%;
+            max-height: 520px;
+            object-fit: cover;
+            display: block;
+            background: #000;
+        }
+        .post-text-only {
+            padding: 28px 20px;
+            font-size: 18px;
+            line-height: 1.6;
+            background: linear-gradient(135deg, var(--bg-elevated), var(--bg-card));
+            text-align: center;
+            font-weight: 600;
+        }
+        .post-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 14px 4px;
+        }
+        .post-actions-left {
+            display: flex;
+            gap: 16px;
+        }
+        .post-body {
+            padding: 4px 14px 14px;
+            font-size: 14px;
+        }
+
+        /* الريلز الطولية 9:16 */
+        .reels-container {
+            height: calc(100vh - 115px);
+            overflow-y: scroll;
+            scroll-snap-type: y mandatory;
+            background: #000;
+        }
+        .reel-slide {
+            height: 100%;
+            width: 100%;
+            scroll-snap-align: start;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000;
+        }
+        .reel-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            aspect-ratio: 9 / 16;
+        }
+        .reel-overlay {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            padding: 20px 16px;
+            background: linear-gradient(transparent, rgba(0,0,0,0.85));
+            color: #fff;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+        }
+        .reel-side-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            align-items: center;
+        }
+        .reel-action-btn {
+            background: rgba(255,255,255,0.15);
+            backdrop-filter: blur(6px);
+            border: none;
+            color: #fff;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            font-size: 19px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* الدردشات */
+        .chat-list-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .online-badge {
+            width: 11px;
+            height: 11px;
+            background: var(--success);
+            border-radius: 50%;
+            border: 2px solid var(--bg-card);
+            position: absolute;
+            bottom: 1px;
+            right: 1px;
+        }
+        .chat-room {
+            position: fixed;
+            inset: 0;
+            max-width: 520px;
+            margin: 0 auto;
+            background: var(--bg-main);
+            z-index: 120;
+            display: flex;
+            flex-direction: column;
+        }
+        .chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .msg-bubble {
+            max-width: 78%;
+            padding: 10px 14px;
+            border-radius: 16px;
+            font-size: 14px;
+            position: relative;
+            word-break: break-word;
+        }
+        .msg-mine {
+            align-self: flex-start;
+            background: var(--accent);
+            color: #fff;
+            border-bottom-right-radius: 4px;
+        }
+        .msg-theirs {
+            align-self: flex-end;
+            background: var(--bg-elevated);
+            color: var(--text-primary);
+            border-bottom-left-radius: 4px;
+        }
+        .msg-meta {
+            font-size: 10px;
+            opacity: 0.75;
+            margin-top: 4px;
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .chat-input-bar {
+            padding: 10px 12px;
+            background: var(--bg-card);
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        /* شريط التنقل السفلي */
+        .bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 100%;
+            max-width: 520px;
+            background: var(--bg-card);
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-around;
+            padding: 10px 0;
+            z-index: 60;
+        }
+        .nav-item {
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 22px;
+            padding: 4px 14px;
+        }
+        .nav-item.active {
+            color: var(--text-primary);
+        }
+
+        /* النوافذ المنبثقة (Modals) */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.78);
+            z-index: 200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+        .modal-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 440px;
+            max-height: 88vh;
+            overflow-y: auto;
+            padding: 20px;
+        }
+
+        /* عارض القصة بملء الشاشة */
+        .story-viewer {
+            position: fixed;
+            inset: 0;
+            background: #000;
+            z-index: 250;
+            max-width: 520px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .story-progress {
+            height: 3px;
+            background: rgba(255,255,255,0.3);
+            margin: 10px;
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        .story-progress-fill {
+            height: 100%;
+            background: #fff;
+            width: 100%;
+            animation: story-timer 6s linear forwards;
+        }
+        @keyframes story-timer {
+            from { width: 0%; }
+            to { width: 100%; }
+        }
+
+        /* لوحة تحكم المطور */
+        .admin-panel {
+            position: fixed;
+            inset: 0;
+            background: var(--bg-main);
+            z-index: 300;
+            overflow-y: auto;
+            padding: 20px;
+        }
+        .admin-container {
+            max-width: 900px;
+            margin: 0 auto;
+        }
+        .stat-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin: 16px 0;
+        }
+        .stat-box {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            padding: 16px;
+            border-radius: 12px;
+            text-align: center;
+        }
+        .admin-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+            background: var(--bg-card);
+            font-size: 13px;
+        }
+        .admin-table th, .admin-table td {
+            border: 1px solid var(--border-color);
+            padding: 10px;
+            text-align: right;
+        }
+        .empty-state {
+            text-align: center;
+            padding: 40px 20px;
+            color: var(--text-secondary);
+        }
+    </style>
+</head>
+<body>
+
+<!-- 1. شاشة تسجيل الدخول وإنشاء الحساب -->
+<div id="auth-screen" class="auth-wrapper">
+    <div class="auth-box">
+        <div class="brand-logo">Mi</div>
+        <p style="color: var(--text-secondary); font-size: 13px; margin-bottom: 20px;">تواصل، شارك لحظاتك، واستكشف العالم</p>
+
+        <!-- نموذج تسجيل الدخول -->
+        <form id="login-form">
+            <div class="input-group">
+                <label>اسم المستخدم</label>
+                <input type="text" id="login-username" required autocomplete="username" placeholder="أدخل اسم المستخدم">
+            </div>
+            <div class="input-group">
+                <label>كلمة المرور</label>
+                <input type="password" id="login-password" required autocomplete="current-password" placeholder="أدخل كلمة المرور">
+            </div>
+            <button type="submit" class="btn btn-primary pressable">تسجيل الدخول</button>
+            <div style="margin-top: 18px; font-size: 14px;">
+                ليس لديك حساب؟ <span style="color: var(--accent); font-weight: 700; cursor: pointer;" onclick="toggleAuthMode('register')">إنشاء حساب جديد</span>
+            </div>
+        </form>
+
+        <!-- نموذج إنشاء حساب جديد -->
+        <form id="register-form" class="hidden">
+            <div style="margin-bottom: 14px;">
+                <img id="reg-avatar-preview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23262626'/%3E%3Ctext x='50' y='58' font-size='40' text-anchor='middle' fill='%23888'%3E+%3C/text%3E%3C/svg%3E" class="avatar-upload-preview" onclick="document.getElementById('reg-avatar-input').click()">
+                <input type="file" id="reg-avatar-input" accept="image/*" class="hidden" onchange="previewAvatar(this, 'reg-avatar-preview')">
+                <small style="color: var(--accent); cursor: pointer;" onclick="document.getElementById('reg-avatar-input').click()">اختر صورة الملف الشخصي</small>
+            </div>
+            <div class="input-group">
+                <label>اسم الحساب (الاسم الظاهر)</label>
+                <input type="text" id="reg-name" required placeholder="مثال: أحمد محمد">
+            </div>
+            <div class="input-group">
+                <label>اسم المستخدم</label>
+                <input type="text" id="reg-username" required placeholder="مثال: ahmed_99">
+            </div>
+            <div class="input-group">
+                <label>كلمة المرور</label>
+                <input type="password" id="reg-password" required placeholder="أدخل كلمة المرور">
+            </div>
+            <div class="input-group">
+                <label>تأكيد كلمة المرور</label>
+                <input type="password" id="reg-confirm" required placeholder="أعد إدخال كلمة المرور">
+            </div>
+            <button type="submit" class="btn btn-primary pressable">إنشاء الحساب</button>
+            <div style="margin-top: 16px; font-size: 14px;">
+                لديك حساب بالفعل؟ <span style="color: var(--accent); font-weight: 700; cursor: pointer;" onclick="toggleAuthMode('login')">تسجيل الدخول</span>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 2. التطبيق الرئيسي -->
+<div id="main-app" class="app-container hidden">
+    <!-- الشريط العلوي -->
+    <header class="top-header">
+        <div class="brand-logo" style="font-size: 28px; margin: 0;">Mi</div>
+        <div class="header-action
