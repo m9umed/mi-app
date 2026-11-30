@@ -24,7 +24,7 @@ input,textarea{width:100%;padding:11px 12px;border:1px solid var(--bd);border-ra
 .pv{width:80px;height:80px;border-radius:50%;object-fit:cover;border:2px dashed var(--ac);cursor:pointer}
 #app{max-width:470px;margin:0 auto;padding-bottom:62px;min-height:100vh}
 .hd{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--bd);display:flex;justify-content:space-between;align-items:center;padding:4px 14px}
-.hd .logo{font-size:30px}.ic{display:flex;gap:18px;font-size:21px}.ic span{position:relative;cursor:pointer}
+.hd .logo{font-size:30px}.ic{display:flex;gap:16px;font-size:20px}.ic span{position:relative;cursor:pointer}
 .dt{position:absolute;top:-3px;left:-3px;width:9px;height:9px;border-radius:50%;background:var(--rd)}
 .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:470px;background:var(--bg);border-top:1px solid var(--bd);display:flex;justify-content:space-around;padding:10px 0;z-index:20}
 .nav button{background:none;border:0;color:var(--tx2);font-size:23px}.nav .on{color:var(--tx)}
@@ -95,7 +95,7 @@ input,textarea{width:100%;padding:11px 12px;border:1px solid var(--bd);border-ra
 
 <div id="app" class="hid">
 <header class="hd"><div class="logo">Mi</div>
-<div class="ic"><span onclick="theme()"><i class="fa-regular fa-moon"></i></span><span onclick="userList()"><i class="fa-solid fa-user-group"></i></span><span onclick="notifs()"><i class="fa-regular fa-heart"></i><b id="dn" class="dt hid"></b></span></div></header>
+<div class="ic"><span onclick="searchUsers()"><i class="fa-solid fa-magnifying-glass"></i></span><span onclick="theme()"><i class="fa-regular fa-moon"></i></span><span onclick="userList()"><i class="fa-solid fa-user-group"></i></span><span onclick="notifs()"><i class="fa-regular fa-heart"></i><b id="dn" class="dt hid"></b></span></div></header>
 <main id="main"></main>
 <nav class="nav">
 <button data-t="home" onclick="go('home')"><i class="fa-solid fa-house"></i></button>
@@ -288,7 +288,7 @@ async function likeReel(id){try{await api('/api/reels/'+id+'/like','POST',{usern
 async function chats(){
   dot('#dm',0);
   const convs=await api('/api/conversations/'+me.username);
-  $('#main').innerHTML=`<div class="bar"><b>الدردشات</b><button class="b s" onclick="userList()">مستخدم جديد</button></div>`+(convs.length?convs.map(c=>`<div class="cl" onclick="openChat('${esc(c.username)}')"><img class="av" src="${A(c.avatar)}">${c.online?'<span class="od"></span>':''}<div><b>${esc(c.name||c.username)}</b><small>${esc(c.lastMessage||'ابدأ المحادثة')}</small></div></div>`).join(''):'<div class="em">لا توجد محادثات بعد</div>');
+  $('#main').innerHTML=`<div class="bar"><b>الدردشات</b><button class="b s" onclick="searchUsers()">بحث عن شخص</button></div>`+(convs.length?convs.map(c=>`<div class="cl" onclick="openChat('${esc(c.username)}')"><img class="av" src="${A(c.avatar)}">${c.online?'<span class="od"></span>':''}<div><b>${esc(c.name||c.username)}</b><small>${esc(c.lastMessage||'ابدأ المحادثة')}</small></div></div>`).join(''):'<div class="em">لا توجد محادثات بعد</div>');
 }
 async function openChat(u){
   peer=u;cImg='';
@@ -319,11 +319,25 @@ async function sendMsg(){
 async function editMsg(id){const t=prompt('تعديل الرسالة:');if(!t||!t.trim())return;try{await api('/api/messages/'+id,'PUT',{text:t.trim()});await loadChat()}catch{}}
 async function delMsg(id){if(!confirm('حذف الرسالة؟'))return;try{await api('/api/messages/'+id,'DELETE');await loadChat()}catch{}}
 
-/* ===== المستخدمون والإشعارات والملف الشخصي ===== */
+/* ===== البحث والمستخدمون والإشعارات والملف الشخصي ===== */
+function renderUserRows(list){
+  return list.length?list.map(u=>`<div class="cl" style="padding:8px 0" onclick="openProfile('${esc(u.username)}')"><img class="av" src="${A(u.avatar)}"><div><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div></div>`).join(''):'<div class="em">لا توجد نتائج مطابقة</div>';
+}
+async function searchUsers(){
+  users=await api('/api/users');
+  const others=users.filter(u=>u.username!==me.username);
+  modal(`<h3>البحث عن أشخاص</h3><input id="sq" placeholder="ابحث باسم الحساب أو @اسم_المستخدم..." oninput="filterUsers(this.value)"><div id="sres">${renderUserRows(others)}</div>`);
+  setTimeout(()=>$('#sq')?.focus(),50);
+}
+function filterUsers(q){
+  const k=q.trim().toLowerCase().replace(/^@/,'');
+  const list=users.filter(u=>u.username!==me.username&&(!k||u.username.includes(k)||(u.name||'').toLowerCase().includes(k)));
+  $('#sres').innerHTML=renderUserRows(list);
+}
 async function userList(){
   users=await api('/api/users');
   const others=users.filter(u=>u.username!==me.username);
-  modal(`<h3>المستخدمون</h3>`+(others.length?others.map(u=>`<div class="cl" style="padding:8px 0" onclick="openProfile('${esc(u.username)}')"><img class="av" src="${A(u.avatar)}"><div><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div></div>`).join(''):'<div class="em">لا يوجد مستخدمون آخرون</div>'));
+  modal(`<h3>المستخدمون</h3>`+renderUserRows(others));
 }
 async function notifs(){
   dot('#dn',0);
