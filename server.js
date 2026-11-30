@@ -1,6 +1,7 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
+const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,17 +17,56 @@ let activeAdminToken = null;
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+const emptyDB = () => ({ users: [], posts: [], reels: [], stories: [], messages: [], notifications: [] });
+let cacheDB = emptyDB();
+let useMongo = false;
+
+const stateSchema = new mongoose.Schema({
+  key: { type: String, unique: true },
+  data: mongoose.Schema.Types.Mixed
+});
+const StateModel = mongoose.model('MiState', stateSchema);
+
 const DB_FILE = path.join(__dirname, 'database.json');
-const loadDB = () => {
-  if (!fs.existsSync(DB_FILE)) {
-    const init = { users: [], posts: [], reels: [], stories: [], messages: [], notifications: [] };
-    fs.writeFileSync(DB_FILE, JSON.stringify(init, null, 2));
-    return init;
-  }
-  const d = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  return { users: [], posts: [], reels: [], stories: [], messages: [], notifications: [], ...d };
+const loadLocal = () => {
+  if (!fs.existsSync(DB_FILE)) return emptyDB();
+  try { return { ...emptyDB(), ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; }
+  catch { return emptyDB(); }
 };
-const saveDB = d => fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
+const saveLocal = d => {
+  try { fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2)); } catch {}
+};
+
+const loadDB = () => cacheDB;
+const saveDB = d => {
+  cacheDB = d;
+  saveLocal(d);
+  if (useMongo) {
+    StateModel.findOneAndUpdate(
+      { key: 'main' },
+      { $set: { data: d } },
+      { upsert: true }
+    ).catch(err => console.error('Mongo save error:', err.message));
+  }
+};
+
+async function initStorage() {
+  cacheDB = loadLocal();
+  if (!process.env.MONGODB_URI) {
+    console.warn('MONGODB_URI غير مضبوط؛ يتم الاعتماد على التخزين المحلي فقط.');
+    return;
+  }
+  await mongoose.connect(process.env.MONGODB_URI);
+  useMongo = true;
+  const doc = await StateModel.findOne({ key: 'main' });
+  if (doc && doc.data) {
+    cacheDB = { ...emptyDB(), ...doc.data };
+  } else {
+    await StateModel.findOneAndUpdate({ key: 'main' }, { $set: { data: cacheDB } }, { upsert: true });
+  }
+  console.log('تم الربط بـ MongoDB Atlas بنجاح');
+}
+
 const onlineUsers = new Map();
 const now = () => new Date().toLocaleString('ar-EG', { hour12: true });
 const norm = u => String(u || '').trim().toLowerCase();
@@ -360,5 +400,6 @@ io.on('connection', socket => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Mi Server running on port ${PORT}`));
-      
+initStorage()
+  .catch(err => console.error('Mongo connection error:', err.message))
+  .finally(() => server.listen(PORT, () => console.log(`Mi Server running on port ${PORT}`)));
