@@ -9,8 +9,8 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 5e7 });
 
-const ADMIN_USER = process.env.ADMIN_USER || '1212';
-const ADMIN_PASS = process.env.ADMIN_PASS || '5555';
+const ADMIN_USERS = [process.env.ADMIN_USER, 'mi', '1212'].filter(Boolean);
+const ADMIN_PASSES = [process.env.ADMIN_PASS, 'mi1234', '5555'].filter(Boolean);
 let activeAdminToken = null;
 
 app.use(express.json({ limit: '50mb' }));
@@ -23,7 +23,8 @@ const loadDB = () => {
     fs.writeFileSync(DB_FILE, JSON.stringify(init, null, 2));
     return init;
   }
-  return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  const d = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  return { users: [], posts: [], reels: [], stories: [], messages: [], notifications: [], ...d };
 };
 const saveDB = d => fs.writeFileSync(DB_FILE, JSON.stringify(d, null, 2));
 const onlineUsers = new Map();
@@ -32,7 +33,7 @@ const norm = u => String(u || '').trim().toLowerCase();
 
 function requireAdmin(req, res, next) {
   const t = req.headers['x-admin-token'];
-  if (!t || t !== activeAdminToken) return res.status(403).json({ error: 'غير مصرح' });
+  if (!t || !activeAdminToken || t !== activeAdminToken) return res.status(403).json({ error: 'غير مصرح' });
   next();
 }
 
@@ -40,7 +41,7 @@ app.post('/api/register', (req, res) => {
   const { name, password, avatar } = req.body;
   const username = norm(req.body.username);
   if (!name || !username || !password) return res.status(400).json({ error: 'جميع الحقول مطلوبة' });
-  if (username === 'mi' || username.startsWith('guest_') || username === norm(ADMIN_USER))
+  if (username === 'mi' || username.startsWith('guest_') || ADMIN_USERS.map(norm).includes(username))
     return res.status(400).json({ error: 'اسم المستخدم محجوز' });
 
   const db = loadDB();
@@ -61,11 +62,13 @@ app.post('/api/register', (req, res) => {
 app.post('/api/login', (req, res) => {
   const rawUser = String(req.body.username || '').trim();
   const username = norm(rawUser);
-  const { password } = req.body;
-  if (rawUser === ADMIN_USER && password === ADMIN_PASS) {
+  const password = String(req.body.password || '');
+
+  if (ADMIN_USERS.includes(rawUser) && ADMIN_PASSES.includes(password)) {
     activeAdminToken = crypto.randomBytes(24).toString('hex');
     return res.json({ isAdmin: true, adminToken: activeAdminToken });
   }
+
   const db = loadDB();
   const user = db.users.find(u => u.username === username && u.password === password);
   if (!user) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
@@ -118,19 +121,6 @@ app.post('/api/follow', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/follow/accept', (req, res) => {
-  const username = norm(req.body.username), requester = norm(req.body.requester);
-  const db = loadDB();
-  const u = db.users.find(x => x.username === username), r = db.users.find(x => x.username === requester);
-  if (u && r) {
-    u.followRequests = u.followRequests.filter(x => x !== requester);
-    if (!u.followers.includes(requester)) u.followers.push(requester);
-    if (!r.following.includes(username)) r.following.push(username);
-    saveDB(db);
-  }
-  res.json({ ok: true });
-});
-
 app.post('/api/block', (req, res) => {
   const username = norm(req.body.username), target = norm(req.body.target);
   const db = loadDB();
@@ -151,7 +141,7 @@ app.get('/api/stories', (req, res) => {
   const db = loadDB();
   const dayMs = 24 * 60 * 60 * 1000;
   const before = db.stories.length;
-  db.stories = db.stories.filter(s => Date.now() - s.timestamp < dayMs);
+  db.stories = db.stories.filter(s => Date.now() - (s.timestamp || 0) < dayMs);
   if (db.stories.length !== before) saveDB(db);
   res.json(db.stories);
 });
@@ -181,12 +171,6 @@ app.post('/api/posts', (req, res) => {
   saveDB(db);
   res.json(p);
 });
-app.put('/api/posts/:id', (req, res) => {
-  const db = loadDB();
-  const p = db.posts.find(x => x.id === req.params.id && x.username === norm(req.body.username));
-  if (p) { p.caption = req.body.caption; saveDB(db); }
-  res.json({ ok: true });
-});
 app.delete('/api/posts/:id', (req, res) => {
   const db = loadDB();
   db.posts = db.posts.filter(x => !(x.id === req.params.id && x.username === norm(req.body.username)));
@@ -198,6 +182,7 @@ app.post('/api/posts/:id/like', (req, res) => {
   const p = db.posts.find(x => x.id === req.params.id);
   const u = norm(req.body.username);
   if (p && u) {
+    p.likes = p.likes || [];
     if (p.likes.includes(u)) p.likes = p.likes.filter(x => x !== u);
     else {
       p.likes.push(u);
@@ -208,13 +193,14 @@ app.post('/api/posts/:id/like', (req, res) => {
     }
     saveDB(db);
   }
-  res.json({ ok: true });
+  res.json({ ok: true, likes: p ? p.likes : [] });
 });
 app.post('/api/posts/:id/comment', (req, res) => {
   const db = loadDB();
   const p = db.posts.find(x => x.id === req.params.id);
   const u = norm(req.body.username);
   if (p && u) {
+    p.comments = p.comments || [];
     p.comments.push({ username: u, text: req.body.text, time: now() });
     if (p.username !== u) {
       db.notifications.unshift({ id: Date.now().toString(), to: p.username, from: u, text: `علق على منشورك: ${req.body.text}`, time: now(), read: false });
@@ -238,15 +224,20 @@ app.post('/api/reels/:id/like', (req, res) => {
   const r = db.reels.find(x => x.id === req.params.id);
   const u = norm(req.body.username);
   if (r && u) {
+    r.likes = r.likes || [];
     r.likes = r.likes.includes(u) ? r.likes.filter(x => x !== u) : [...r.likes, u];
     saveDB(db);
   }
-  res.json({ ok: true });
+  res.json({ ok: true, likes: r ? r.likes : [] });
 });
 app.post('/api/reels/:id/comment', (req, res) => {
   const db = loadDB();
   const r = db.reels.find(x => x.id === req.params.id);
-  if (r) { r.comments.push({ username: norm(req.body.username), text: req.body.text, time: now() }); saveDB(db); }
+  if (r) {
+    r.comments = r.comments || [];
+    r.comments.push({ username: norm(req.body.username), text: req.body.text, time: now() });
+    saveDB(db);
+  }
   res.json({ ok: true });
 });
 
@@ -258,10 +249,11 @@ app.get('/api/conversations/:username', (req, res) => {
   const list = Array.from(set).map(p => {
     const msgs = db.messages.filter(m => (m.from === me && m.to === p) || (m.from === p && m.to === me));
     const last = msgs[msgs.length - 1];
-    if (p === 'mi') return { username: 'mi', name: 'Mi (الإدارة)', avatar: '', online: true, lastMessage: last ? (last.deleted ? 'رسالة محذوفة' : last.text) : '' };
+    const preview = !last ? '' : last.deleted ? 'رسالة محذوفة' : last.audioUrl ? 'رسالة صوتية' : last.sharedPost ? 'منشور مشارك' : (last.text || 'صورة');
+    if (p === 'mi') return { username: 'mi', name: 'Mi (الإدارة)', avatar: '', online: true, lastMessage: preview };
     const u = db.users.find(x => x.username === p);
     if (!u) return null;
-    return { username: u.username, name: u.name, avatar: u.avatar, online: onlineUsers.has(u.username), lastSeen: u.lastSeen, lastMessage: last ? (last.deleted ? 'رسالة محذوفة' : (last.text || 'صورة')) : '' };
+    return { username: u.username, name: u.name, avatar: u.avatar, online: onlineUsers.has(u.username), lastSeen: u.lastSeen, lastMessage: preview };
   }).filter(Boolean);
   res.json(list);
 });
@@ -277,8 +269,16 @@ app.get('/api/messages/:u1/:u2', (req, res) => {
 app.post('/api/messages', (req, res) => {
   const db = loadDB();
   const msg = {
-    id: Date.now().toString(), from: norm(req.body.from), to: norm(req.body.to),
-    text: req.body.text || '', imageUrl: req.body.imageUrl || '', edited: false, deleted: false, time: now()
+    id: Date.now().toString(),
+    from: norm(req.body.from),
+    to: norm(req.body.to),
+    text: req.body.text || '',
+    imageUrl: req.body.imageUrl || '',
+    audioUrl: req.body.audioUrl || '',
+    sharedPost: req.body.sharedPost || null,
+    edited: false,
+    deleted: false,
+    time: now()
   };
   db.messages.push(msg);
   saveDB(db);
@@ -296,15 +296,7 @@ app.put('/api/messages/:id', (req, res) => {
 app.delete('/api/messages/:id', (req, res) => {
   const db = loadDB();
   const msg = db.messages.find(m => m.id === req.params.id);
-  if (msg) { msg.deleted = true; msg.text = ''; msg.imageUrl = ''; saveDB(db); io.emit('message:updated'); }
-  res.json({ ok: true });
-});
-
-app.delete('/api/conversations/:u1/:u2', (req, res) => {
-  const u1 = norm(req.params.u1), u2 = norm(req.params.u2);
-  const db = loadDB();
-  db.messages = db.messages.filter(m => !((m.from === u1 && m.to === u2) || (m.from === u2 && m.to === u1)));
-  saveDB(db);
+  if (msg) { msg.deleted = true; msg.text = ''; msg.imageUrl = ''; msg.audioUrl = ''; msg.sharedPost = null; saveDB(db); io.emit('message:updated'); }
   res.json({ ok: true });
 });
 
@@ -322,7 +314,8 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   res.json({
     onlineCount: onlineUsers.size,
     users: db.users.map(({ password, ...u }) => u),
-    adminMessages: db.messages.filter(m => m.from === 'mi' || m.to === 'mi')
+    postsCount: db.posts.length,
+    reelsCount: db.reels.length
   });
 });
 app.post('/api/admin/freeze', requireAdmin, (req, res) => {
@@ -341,14 +334,6 @@ app.delete('/api/admin/users/:username', requireAdmin, (req, res) => {
   saveDB(db);
   res.json({ ok: true });
 });
-app.post('/api/admin/message', requireAdmin, (req, res) => {
-  const db = loadDB();
-  const msg = { id: Date.now().toString(), from: 'mi', to: norm(req.body.to), text: req.body.text, edited: false, deleted: false, time: now() };
-  db.messages.push(msg);
-  saveDB(db);
-  io.emit('message:new', msg);
-  res.json({ ok: true });
-});
 app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
   const db = loadDB();
   const notif = { id: Date.now().toString(), to: 'ALL', from: 'mi', text: req.body.text, time: now(), read: false };
@@ -363,7 +348,6 @@ io.on('connection', socket => {
     socket.username = norm(u);
     if (socket.username) { onlineUsers.set(socket.username, socket.id); io.emit('admin:refresh'); }
   });
-  socket.on('chat:typing', d => io.emit('chat:typing', d));
   socket.on('disconnect', () => {
     if (socket.username) {
       onlineUsers.delete(socket.username);
@@ -377,4 +361,4 @@ io.on('connection', socket => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`Mi Server running on port ${PORT}`));
-    
+      
