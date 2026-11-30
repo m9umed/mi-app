@@ -9,8 +9,8 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 5e7 });
 
-const ADMIN_USER = process.env.ADMIN_USER;
-const ADMIN_PASS = process.env.ADMIN_PASS;
+const ADMIN_USER = process.env.ADMIN_USER || '1212';
+const ADMIN_PASS = process.env.ADMIN_PASS || '5555';
 let activeAdminToken = null;
 
 app.use(express.json({ limit: '50mb' }));
@@ -40,7 +40,7 @@ app.post('/api/register', (req, res) => {
   const { name, password, avatar } = req.body;
   const username = norm(req.body.username);
   if (!name || !username || !password) return res.status(400).json({ error: 'جميع الحقول مطلوبة' });
-  if (username === 'mi' || username.startsWith('guest_') || (ADMIN_USER && username === norm(ADMIN_USER)))
+  if (username === 'mi' || username.startsWith('guest_') || username === norm(ADMIN_USER))
     return res.status(400).json({ error: 'اسم المستخدم محجوز' });
 
   const db = loadDB();
@@ -59,9 +59,10 @@ app.post('/api/register', (req, res) => {
 });
 
 app.post('/api/login', (req, res) => {
-  const username = norm(req.body.username);
+  const rawUser = String(req.body.username || '').trim();
+  const username = norm(rawUser);
   const { password } = req.body;
-  if (ADMIN_USER && ADMIN_PASS && req.body.username === ADMIN_USER && password === ADMIN_PASS) {
+  if (rawUser === ADMIN_USER && password === ADMIN_PASS) {
     activeAdminToken = crypto.randomBytes(24).toString('hex');
     return res.json({ isAdmin: true, adminToken: activeAdminToken });
   }
