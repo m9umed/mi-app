@@ -12,12 +12,52 @@ const io = new Server(server, { maxHttpBufferSize: 5e7 });
 
 const ADMIN_USERS = [process.env.ADMIN_USER, 'mi', '1212'].filter(Boolean);
 const ADMIN_PASSES = [process.env.ADMIN_PASS, 'mi1234', '5555'].filter(Boolean);
-let activeAdminToken = null;
 
+/* ===== الجلسات (Stateless) + التواقيع + كلمات المرور المشفّرة ===== */
+// مهم: ضع BACKUP_SECRET في متغيرات البيئة في الاستضافة حتى تبقى الجلسات والنسخ الاحتياطية صالحة بعد نوم السيرفر
+const SECRET = process.env.BACKUP_SECRET || process.env.ADMIN_PASS || 'change-me-mi-secret';
+if (!process.env.BACKUP_SECRET) console.warn('تنبيه: BACKUP_SECRET غير مضبوط، يُستخدم مفتاح افتراضي. اضبطه في متغيرات البيئة.');
+const BOOT = crypto.randomBytes(6).toString('hex');
+let dbVersion = 0;
+const hmac = s => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
+const safeEq = (a, b) => {
+  a = Buffer.from(String(a)); b = Buffer.from(String(b));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+function signToken(p, days) {
+  const body = Buffer.from(JSON.stringify({ ...p, exp: Date.now() + days * 864e5 })).toString('base64url');
+  return body + '.' + hmac('tok:' + body);
+}
+function verifyToken(t) {
+  if (typeof t !== 'string') return null;
+  const [body, sig] = t.split('.');
+  if (!body || !sig || !safeEq(sig, hmac('tok:' + body))) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return p.exp > Date.now() ? p : null;
+  } catch { return null; }
+}
+const userFromReq = req => { const p = verifyToken(req.headers['x-token']); return p && p.r === 'user' ? p.u : null; };
+const hashPw = pw => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return 'scrypt$' + salt + '$' + crypto.scryptSync(pw, salt, 32).toString('hex');
+};
+const checkPw = (stored, pw) => {
+  if (!stored) return false;
+  if (stored.startsWith('scrypt$')) {
+    const [, salt, h] = stored.split('$');
+    return safeEq(h, crypto.scryptSync(pw, salt, 32).toString('hex'));
+  }
+  return safeEq(stored, pw); // حسابات قديمة بكلمة مرور عادية، تتحول لمشفّرة عند أول دخول
+};
+
+// النسخة الاحتياطية قد تكون كبيرة (صور/فيديو)، لذلك لها حد أعلى. يجب أن يسبق المعالج العام.
+app.use('/api/restore', express.json({ limit: '300mb' }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const emptyDB = () => ({ users: [], posts: [], reels: [], stories: [], messages: [], notifications: [] });
+// epoch: معرّف يُحفظ مع البيانات؛ إذا تغيّر يعني أن بيانات السيرفر ضاعت (مسح القرص) فتبدأ الاستعادة من المتصفحات
+const emptyDB = () => ({ epoch: crypto.randomBytes(6).toString('hex'), users: [], posts: [], reels: [], stories: [], messages: [], notifications: [] });
 let cacheDB = emptyDB();
 let useMongo = false;
 
@@ -40,6 +80,7 @@ const saveLocal = d => {
 const loadDB = () => cacheDB;
 const saveDB = d => {
   cacheDB = d;
+  dbVersion++;
   saveLocal(d);
   if (useMongo) {
     StateModel.findOneAndUpdate(
@@ -72,8 +113,8 @@ const now = () => new Date().toLocaleString('ar-EG', { hour12: true });
 const norm = u => String(u || '').trim().toLowerCase();
 
 function requireAdmin(req, res, next) {
-  const t = req.headers['x-admin-token'];
-  if (!t || !activeAdminToken || t !== activeAdminToken) return res.status(403).json({ error: 'غير مصرح' });
+  const p = verifyToken(req.headers['x-admin-token']);
+  if (!p || p.r !== 'admin') return res.status(403).json({ error: 'غير مصرح' });
   next();
 }
 
@@ -88,7 +129,7 @@ app.post('/api/register', (req, res) => {
   if (db.users.find(u => u.username === username)) return res.status(400).json({ error: 'اسم المستخدم مستخدم بالفعل' });
 
   const newUser = {
-    name: String(name).trim(), username, password, avatar: avatar || '', bio: '',
+    name: String(name).trim(), username, password: hashPw(String(password)), avatar: avatar || '', bio: '', createdTs: Date.now(),
     isPrivate: false, frozen: false, followers: [], following: [], followRequests: [], blocked: [],
     createdAt: now(), lastSeen: now()
   };
@@ -105,20 +146,113 @@ app.post('/api/login', (req, res) => {
   const password = String(req.body.password || '');
 
   if (ADMIN_USERS.includes(rawUser) && ADMIN_PASSES.includes(password)) {
-    activeAdminToken = crypto.randomBytes(24).toString('hex');
-    return res.json({ isAdmin: true, adminToken: activeAdminToken });
+    return res.json({ isAdmin: true, adminToken: signToken({ r: 'admin' }, 30) });
   }
 
   const db = loadDB();
-  const user = db.users.find(u => u.username === username && u.password === password);
+  const user = db.users.find(u => u.username === username && checkPw(u.password, password));
   if (!user) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
   if (user.frozen) return res.status(403).json({ error: 'تم تجميد هذا الحساب من قبل الإدارة' });
 
+  if (!user.password.startsWith('scrypt$')) user.password = hashPw(password);
   user.lastSeen = now();
   saveDB(db);
   io.emit('admin:refresh');
   const { password: _, ...safe } = user;
+  res.json({ user: safe, token: signToken({ r: 'user', u: user.username }, 365) });
+});
+
+/* ===== الاستعادة التلقائية من متصفحات المستخدمين ===== */
+app.get('/api/boot', (req, res) => res.json({ boot: BOOT, epoch: loadDB().epoch }));
+
+app.post('/api/session', (req, res) => {
+  const p = verifyToken(req.body.token);
+  if (!p || p.r !== 'user') return res.status(401).json({ error: 'انتهت الجلسة، سجّل الدخول من جديد' });
+  const db = loadDB();
+  const user = db.users.find(x => x.username === p.u);
+  if (!user || !user.password) return res.status(404).json({ error: 'هذا الحساب غير موجود' });
+  if (user.frozen) return res.status(403).json({ error: 'تم تجميد هذا الحساب من قبل الإدارة' });
+  user.lastSeen = now();
+  saveDB(db);
+  const { password, ...safe } = user;
   res.json({ user: safe });
+});
+
+// نسخة موقّعة من السيرفر: حسابك الكامل + العام (منشورات/ريلز/قصص/مستخدمون) + محادثاتك وإشعاراتك فقط
+app.get('/api/backup', (req, res) => {
+  const u = userFromReq(req);
+  if (!u) return res.status(401).json({ error: 'غير مصرح' });
+  const db = loadDB();
+  const v = BOOT + ':' + dbVersion;
+  const owner = db.users.find(x => x.username === u);
+  if (!owner || !owner.password) return res.json({ epoch: db.epoch, missing: true });
+  if (req.query.v === v) return res.json({ epoch: db.epoch, unchanged: true });
+  const data = {
+    epoch: db.epoch, ts: Date.now(), owner: u, user: owner,
+    users: db.users.filter(x => x.username !== u).map(({ password, ...x }) => x),
+    posts: db.posts, reels: db.reels, stories: db.stories,
+    messages: db.messages.filter(m => m.from === u || m.to === u),
+    notifications: db.notifications.filter(n => n.to === u || n.to === 'ALL')
+  };
+  const payload = JSON.stringify(data);
+  res.json({ epoch: db.epoch, v, payload, sig: hmac('bk:' + payload) });
+});
+
+// دمج فقط (لا يستبدل ولا يحذف). يعمل فقط إذا كانت النسخة من "جيل" بيانات مختلف عن الحالي (يعني السيرفر فقد بياناته)
+app.post('/api/restore', (req, res) => {
+  const u = userFromReq(req);
+  if (!u) return res.status(401).json({ error: 'غير مصرح' });
+  const { payload, sig } = req.body || {};
+  if (typeof payload !== 'string' || !safeEq(sig || '', hmac('bk:' + payload))) return res.status(400).json({ error: 'نسخة غير صالحة' });
+  let s;
+  try { s = JSON.parse(payload); } catch { return res.status(400).json({ error: 'نسخة تالفة' }); }
+  if (s.owner !== u) return res.status(403).json({ error: 'غير مصرح' });
+  const db = loadDB();
+  if (s.epoch === db.epoch) return res.json({ ok: true, skipped: true });
+
+  const add = { users: 0, posts: 0, reels: 0, stories: 0, messages: 0, notifications: 0 };
+
+  // حساب صاحب النسخة (بكلمة مروره المشفّرة): يُستعاد إذا غاب، أو كان مجرد هيكل، أو سبقه مُنتحل سجّل نفس الاسم لاحقاً
+  const rec = s.user;
+  if (rec && rec.username === u && rec.password) {
+    const i = db.users.findIndex(x => x.username === u);
+    if (i === -1) { db.users.push(rec); add.users++; }
+    else if (!db.users[i].password || (db.users[i].createdTs || 0) > (rec.createdTs || 0)) { db.users[i] = rec; add.users++; }
+  }
+  // بقية المستخدمين: هياكل بلا كلمة مرور، تكتمل عندما يفتح كل مستخدم موقعه
+  (Array.isArray(s.users) ? s.users : []).forEach(st => {
+    if (!st || !st.username || db.users.some(x => x.username === st.username)) return;
+    db.users.push({ ...st, password: '' }); add.users++;
+  });
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  const mergeItems = (key, ok) => {
+    const idx = new Map(db[key].map(x => [x.id, x]));
+    (Array.isArray(s[key]) ? s[key] : []).forEach(it => {
+      if (!it || !it.id || !ok(it)) return;
+      const ex = idx.get(it.id);
+      if (!ex) { const n = { ...it, _r: BOOT }; db[key].push(n); idx.set(it.id, n); add[key]++; return; }
+      // عنصر استُعيد في هذه الجلسة من متصفح آخر: ندمج الإعجابات والتعليقات
+      if (ex._r !== BOOT || (key !== 'posts' && key !== 'reels')) return;
+      ex.likes = [...new Set([...(ex.likes || []), ...(it.likes || [])])];
+      const k = c => `${c.username}|${c.time}|${c.text}`;
+      const seen = new Set((ex.comments || []).map(k));
+      (it.comments || []).forEach(c => { if (!seen.has(k(c))) { (ex.comments = ex.comments || []).push(c); seen.add(k(c)); } });
+    });
+  };
+  mergeItems('posts', () => true);
+  mergeItems('reels', () => true);
+  mergeItems('stories', x => Date.now() - (x.timestamp || 0) < dayMs);
+  mergeItems('messages', m => m.from === u || m.to === u);
+  mergeItems('notifications', n => n.to === u || n.to === 'ALL');
+
+  const desc = (a, b) => Number(b.id) - Number(a.id);
+  db.posts.sort(desc); db.reels.sort(desc); db.stories.sort(desc); db.notifications.sort(desc);
+  db.messages.sort((a, b) => Number(a.id) - Number(b.id));
+
+  saveDB(db);
+  io.emit('admin:refresh');
+  res.json({ ok: true, added: add });
 });
 
 app.get('/api/users', (req, res) => {
@@ -359,47 +493,4 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   });
 });
 app.post('/api/admin/freeze', requireAdmin, (req, res) => {
-  const db = loadDB();
-  const u = db.users.find(x => x.username === norm(req.body.username));
-  if (u) { u.frozen = !!req.body.freeze; saveDB(db); }
-  res.json({ ok: true });
-});
-app.delete('/api/admin/users/:username', requireAdmin, (req, res) => {
-  const db = loadDB();
-  const t = norm(req.params.username);
-  db.users = db.users.filter(x => x.username !== t);
-  db.posts = db.posts.filter(x => x.username !== t);
-  db.reels = db.reels.filter(x => x.username !== t);
-  db.stories = db.stories.filter(x => x.username !== t);
-  saveDB(db);
-  res.json({ ok: true });
-});
-app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
-  const db = loadDB();
-  const notif = { id: Date.now().toString(), to: 'ALL', from: 'mi', text: req.body.text, time: now(), read: false };
-  db.notifications.unshift(notif);
-  saveDB(db);
-  io.emit('notification:new', notif);
-  res.json({ ok: true });
-});
-
-io.on('connection', socket => {
-  socket.on('user:online', u => {
-    socket.username = norm(u);
-    if (socket.username) { onlineUsers.set(socket.username, socket.id); io.emit('admin:refresh'); }
-  });
-  socket.on('disconnect', () => {
-    if (socket.username) {
-      onlineUsers.delete(socket.username);
-      const db = loadDB();
-      const u = db.users.find(x => x.username === socket.username);
-      if (u) { u.lastSeen = now(); saveDB(db); }
-      io.emit('admin:refresh');
-    }
-  });
-});
-
-const PORT = process.env.PORT || 3000;
-initStorage()
-  .catch(err => console.error('Mongo connection error:', err.message))
-  .finally(() => server.listen(PORT, () => console.log(`Mi Server running on port ${PORT}`)));
+  const db = loa
