@@ -617,7 +617,239 @@ function viewStories(u){
   };
   show();
 }
+/* ===== الريلز (تشغيل عند الضغط) ===== */
+async function reels(){
+  const rs=await api('/api/reels');reelsCache=rs;
+  $('#main').innerHTML=`<div class="bar"><b>الريلز</b><button class="b s" onclick="addReel()">+ ريل جديد</button></div>`+(rs.length?rs.map(r=>{
+    const L=(r.likes||[]).includes(me.username);
+    return `<div class="rl" id="rl_${esc(r.id)}">
+      <video id="vid_${esc(r.id)}" src="${esc(r.video)}" loop playsinline preload="metadata" onclick="toggleReelPlay('${esc(r.id)}')"></video>
+      <button class="rl-play-btn" onclick="toggleReelPlay('${esc(r.id)}')"><i class="fa-solid fa-play"></i></button>
+      <div class="ro"><b onclick="openProfile('${esc(r.username)}')">@${esc(r.username)}</b><p>${esc(r.caption||'')}</p></div>
+      <div class="rside">
+        <button class="rb" onclick="likeReel('${esc(r.id)}')"><i class="${L?'fa-solid red':'fa-regular'} fa-heart"></i></button><span>${(r.likes||[]).length}</span>
+        <button class="rb" onclick="openReelComments('${esc(r.id)}')"><i class="fa-regular fa-comment"></i></button><span>${(r.comments||[]).length}</span>
+      </div>
+    </div>`;
+  }).join(''):'<div class="em">لا توجد ريلز بعد</div>');
+}
+function toggleReelPlay(id){
+  const v=$('#vid_'+id),card=$('#rl_'+id);
+  if(!v)return;
+  $$('.rl video').forEach(other=>{
+    if(other!==v){other.pause();other.closest('.rl')?.classList.remove('playing')}
+  });
+  if(v.paused){
+    v.play().then(()=>card?.classList.add('playing')).catch(()=>toast('اضغط مرة أخرى لتشغيل الفيديو'));
+  }else{
+    v.pause();card?.classList.remove('playing');
+  }
+}
+function addReel(){
+  rVid='';
+  modal(`<h3>ريل جديد</h3><input id="rcap" placeholder="وصف الفيديو..."><video id="rpv" class="hid" style="width:100%;aspect-ratio:9/16;max-height:280px;object-fit:cover;border-radius:8px;margin-bottom:8px" controls playsinline></video><button class="b g" onclick="pickReel()"><i class="fa-solid fa-video"></i> اختيار فيديو</button><button class="b" onclick="saveReel()">نشر الريل</button>`);
+}
+async function pickReel(){
+  const d=await pick('video/*',0);
+  if(d){rVid=d;const pv=$('#rpv');if(pv){pv.src=d;pv.classList.remove('hid')}}
+}
+async function saveReel(){
+  if(!rVid)return toast('اختر فيديو أولاً');
+  const vidData=rVid,cap=$('#rcap').value.trim();
+  rVid='';
+  closeModal();
+  tab='home';setNav('home');home();
+  try{
+    await uploadWithProgress('/api/reels',{username:me.username,name:me.name,avatar:me.avatar,video:vidData,caption:cap},'جاري تحميل الريل...');
+    toast('تم نشر الريل بنجاح');
+    if(tab==='home')keep();
+  }catch{}
+}
+async function likeReel(id){try{await api('/api/reels/'+id+'/like','POST',{username:me.username});keep()}catch{}}
+function openReelComments(id){
+  const r=reelsCache.find(x=>x.id===id);if(!r)return;
+  modal(`<h3>تعليقات الريل</h3><div>${(r.comments||[]).map(c=>`<div class="nt"><b>@${esc(c.username)}</b> ${esc(c.text)}<small>${esc(c.time||'')}</small></div>`).join('')||'<div class="em">لا توجد تعليقات بعد</div>'}</div><div class="cr"><input id="rcm" placeholder="اكتب تعليقاً..."><button onclick="addReelComment('${esc(id)}')">نشر</button></div>`);
+}
+async function addReelComment(id){
+  const t=$('#rcm').value.trim();if(!t)return;
+  await api('/api/reels/'+id+'/comment','POST',{username:me.username,text:t});
+  await reels();openReelComments(id);
+}
 
+/* ===== الدردشات + الثيمات + الكتابة ===== */
+const BUILTIN_THEMES=[
+  {id:'default',name:'الافتراضي',bgImage:'',meColor:'#0095f6',meText:'#ffffff',thColor:'',thText:''},
+  {id:'sunset',name:'غروب دافئ',bgImage:'',meColor:'#e1306c',meText:'#ffffff',thColor:'#fff0f5',thText:'#262626'},
+  {id:'emerald',name:'زمردي',bgImage:'',meColor:'#00a884',meText:'#ffffff',thColor:'#e7f8f3',thText:'#111827'},
+  {id:'royal',name:'ملكي داكن',bgImage:'',meColor:'#6d28d9',meText:'#ffffff',thColor:'#2e1065',thText:'#f5f3ff'}
+];
+function getAllChatThemes(){return [...(chatThemesCache||[]),...BUILTIN_THEMES]}
+function getSelectedThemeId(u){
+  try{const m=JSON.parse(localStorage.getItem('mi_chat_themes')||'{}');return m[u]||'default'}catch{return'default'}
+}
+function setSelectedThemeId(u,tid){
+  try{const m=JSON.parse(localStorage.getItem('mi_chat_themes')||'{}');m[u]=tid;localStorage.setItem('mi_chat_themes',JSON.stringify(m))}catch{}
+}
+function applyChatTheme(){
+  if(!peer)return;
+  const tid=getSelectedThemeId(peer);
+  const th=getAllChatThemes().find(x=>x.id===tid)||BUILTIN_THEMES[0];
+  const wrap=$('#ms-wrap');
+  if(wrap)wrap.style.backgroundImage=th.bgImage?`url("${th.bgImage}")`:'none';
+  $$('#ms .mb.me').forEach(el=>{el.style.background=th.meColor||'#0095f6';el.style.color=th.meText||'#ffffff'});
+  $$('#ms .mb.th').forEach(el=>{el.style.background=th.thColor||'';el.style.color=th.thText||''});
+}
+function openChatThemePicker(){
+  if(!peer)return;
+  const curId=getSelectedThemeId(peer);
+  const list=getAllChatThemes();
+  modal(`<h3>تغيير ثيم الدردشة</h3>`+list.map(t=>`
+    <div class="theme-card" style="border-color:${t.id===curId?'var(--ac)':'var(--bd)'}" onclick="pickChatTheme('${esc(t.id)}')">
+      ${t.bgImage?`<img src="${esc(t.bgImage)}" style="width:42px;height:42px;border-radius:8px;object-fit:cover">`:`<div style="width:42px;height:42px;border-radius:8px;background:${esc(t.meColor||'#0095f6')}"></div>`}
+      <div style="flex:1">
+        <b>${esc(t.name)}</b>
+        <div class="color-dots" style="margin-top:4px">
+          <span style="background:${esc(t.meColor||'#0095f6')}"></span>
+          <span style="background:${esc(t.thColor||'#efefef')}"></span>
+        </div>
+      </div>
+      ${t.id===curId?'<i class="fa-solid fa-check" style="color:var(--ac)"></i>':''}
+    </div>`).join(''));
+}
+function pickChatTheme(tid){
+  if(!peer)return;
+  setSelectedThemeId(peer,tid);
+  applyChatTheme();
+  closeModal();
+  toast('تم تغيير ثيم الدردشة');
+}
+
+async function chats(){
+  dot('#dm',0);
+  const convs=await api('/api/conversations/'+me.username);
+  $('#main').innerHTML=`<div class="bar"><b>الرسائل المباشرة</b><button class="b s" onclick="searchUsers()">محادثة جديدة</button></div>`+(convs.length?convs.map(c=>`<div class="cl" onclick="openChat('${esc(c.username)}')"><img class="av" src="${A(c.avatar)}">${c.online?'<span class="od"></span>':''}<div><b>${esc(c.name||c.username)}</b><small>${esc(c.lastMessage||'ابدأ المحادثة')}</small></div></div>`).join(''):'<div class="em">لا توجد محادثات بعد</div>');
+}
+let typingTimer=null;
+async function openChat(u){
+  closeModal();
+  peer=u;
+  $('#chat').innerHTML=`
+    <div class="ch">
+      <i class="fa-solid fa-arrow-right" onclick="closeChat()"></i>
+      <img id="chav" src="${AV}">
+      <div><b id="chn">${esc(u)}</b><small id="chs">...</small></div>
+      <div class="ch-actions">
+        <i class="fa-solid fa-phone" title="مكالمة صوتية" onclick="startCall(false)"></i>
+        <i class="fa-solid fa-video" title="مكالمة فيديو" onclick="startCall(true)"></i>
+        <i class="fa-solid fa-palette" title="تغيير ثيم الدردشة" onclick="openChatThemePicker()"></i>
+      </div>
+    </div>
+    <div id="ms-wrap" class="ms-wrap">
+      <div class="ms-overlay"></div>
+      <div id="ms" class="ms"></div>
+    </div>
+    <div id="typing-bar" class="typing-bar hid"><i class="fa-solid fa-ellipsis"></i> يكتب الآن...</div>
+    <div class="ci">
+      <i class="fa-regular fa-image" onclick="pickChatImg()"></i>
+      <i id="vbtn" class="fa-solid fa-microphone" onclick="toggleVoice()"></i>
+      <input id="ci" placeholder="اكتب رسالة...">
+      <button onclick="sendMsg()"><i class="fa-solid fa-paper-plane"></i></button>
+    </div>`;
+  $('#chat').classList.remove('hid');
+  const inp=$('#ci');
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter')sendMsg()});
+  inp.addEventListener('input',()=>{
+    if(!sock||!me||!peer)return;
+    sock.emit('typing:start',{from:me.username,to:peer});
+    clearTimeout(typingTimer);
+    typingTimer=setTimeout(()=>{if(sock&&peer)sock.emit('typing:stop',{from:me.username,to:peer})},1500);
+  });
+  await loadChat();
+}
+function closeChat(){
+  if(rec&&rec.state!=='inactive'){rec.onstop=null;try{rec.stop()}catch{}clearInterval(recT)}
+  if(sock&&me&&peer)sock.emit('typing:stop',{from:me.username,to:peer});
+  peer=null;$('#chat').classList.add('hid');$('#chat').innerHTML='';if(tab==='chats')render();
+}
+
+// صورة في المحادثة: تظهر فوراً مع مؤشر تحميل ونسبة، وتعمل بعد اكتمال الرفع
+async function pickChatImg(){
+  const d=await pick('image/*',700);
+  if(!d||!peer)return;
+  const target=peer,cap=($('#ci')?.value||'').trim();
+  if($('#ci'))$('#ci').value='';
+  const tempId='tmp_'+Date.now();
+  const ms=$('#ms');
+  ms.insertAdjacentHTML('beforeend',`
+    <div id="${tempId}" class="mb me">
+      <div class="img-msg-wrap loading"><img src="${d}"><div class="img-loader"><div class="spin"></div><span id="${tempId}_p">0%</span></div></div>
+      <div class="mm"><span>جاري الإرسال...</span></div>
+    </div>`);
+  ms.scrollTop=ms.scrollHeight;
+  try{
+    await xhrPost('/api/messages',{from:me.username,to:target,text:cap,imageUrl:d},f=>{const e=$('#'+tempId+'_p');if(e)e.textContent=Math.round(f*100)+'%'});
+    scheduleBackup();
+    if(peer===target)await loadChat();
+  }catch{
+    $('#'+tempId)?.remove();
+  }
+}
+
+// تسجيل الصوت
+let recT=null,recSec=0;
+function getSupportedAudioMime(){
+  if(typeof MediaRecorder==='undefined'||!MediaRecorder.isTypeSupported)return '';
+  const types=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus','audio/ogg'];
+  for(const t of types){if(MediaRecorder.isTypeSupported(t))return t}
+  return '';
+}
+function recTick(){
+  recSec++;
+  const i=$('#ci');
+  if(i)i.placeholder='● جاري التسجيل '+Math.floor(recSec/60)+':'+String(recSec%60).padStart(2,'0')+' — اضغط الميكروفون للإرسال';
+}
+async function toggleVoice(){
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')return toast('المتصفح لا يدعم التسجيل الصوتي');
+  const target=peer;
+  if(!target)return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    recChunks=[];recSec=0;
+    const mime=getSupportedAudioMime();
+    rec=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+    const baseMime=((rec.mimeType||mime||'audio/webm').split(';')[0])||'audio/webm';
+    rec.ondataavailable=e=>{if(e.data&&e.data.size>0)recChunks.push(e.data)};
+    rec.onstop=async()=>{
+      clearInterval(recT);
+      stream.getTracks().forEach(tr=>tr.stop());
+      const ci=$('#ci');if(ci)ci.placeholder='اكتب رسالة...';
+      $('#vbtn')?.classList.remove('rec');
+      const blob=new Blob(recChunks,{type:baseMime});
+      if(blob.size<600||recSec<1)return toast('التسجيل قصير جداً، اضغط مطولاً قليلاً ثم أرسل');
+      const dataUrl=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.onerror=()=>r('');fr.readAsDataURL(blob)});
+      if(!dataUrl)return toast('تعذر معالجة التسجيل');
+      const tempId='tmp_'+Date.now(),ms=$('#ms');
+      if(ms&&peer===target){
+        ms.insertAdjacentHTML('beforeend',`<div id="${tempId}" class="mb me"><div class="vplay"><div class="spin" style="width:22px;height:22px;border-width:2px"></div><span id="${tempId}_p" style="font-size:12px">جاري إرسال الصوت... 0%</span></div></div>`);
+        ms.scrollTop=ms.scrollHeight;
+      }
+      try{
+        await xhrPost('/api/messages',{from:me.username,to:target,audioUrl:dataUrl},f=>{const e=$('#'+tempId+'_p');if(e)e.textContent='جاري إرسال الصوت... '+Math.round(f*100)+'%'});
+        scheduleBackup();
+        if(peer===target)await loadChat();
+      }catch{
+        $('#'+tempId)?.remove();
+      }
+    };
+    rec.start(250);
+    recT=setInterval(recTick,1000);
+    $('#vbtn')?.classList.add('rec');
+    toast('جاري التسجيل... اضغط الميكروفون مرة أخرى للإرسال');
+  }catch{toast('يرجى السماح بالوصول إلى الميكروفون من إعدادات المتصفح')}
+}
+
+  
   
                                                                                                                                                                          
   
