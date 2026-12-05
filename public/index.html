@@ -1059,4 +1059,279 @@ async function profile(u){
     <div class="pf-tabs">
       <button class="${pfTab==='posts'?'on':''}" onclick="pfTab='posts';render()" title="المنشورات"><i class="fa-solid fa-table-cells"></i></button>
       <button class="${pfTab==='reels'?'on':''}" onclick="pfTab='reels';render()" title="الريلز"><i class="fa-solid fa-clapperboard"></i></button>
-      ${isMe?
+      ${isMe?      `<button class="${pfTab==='saved'?'on':''}" onclick="pfTab='saved';render()" title="المحفوظات"><i class="fa-regular fa-bookmark"></i></button>`:''}
+    </div>
+    <div class="pf-grid">
+      ${items.length?items.map(it=>{
+        const isReel=pfTab==='reels'||!!it.videoUrl;
+        const thumb=it.image||it.cover||it.thumb||'';
+        return `<div class="pf-cell" onclick="${isReel?`openReel('${esc(it.id)}')`:`openPostModal('${esc(it.id)}')`}">
+          ${thumb?`<img src="${esc(thumb)}" loading="lazy">`:(it.videoUrl?`<video src="${esc(it.videoUrl)}" muted playsinline preload="metadata"></video>`:`<div class="pf-txt">${esc(it.caption||it.text||'منشور')}</div>`)}
+          ${isReel?'<span class="pf-badge"><i class="fa-solid fa-play"></i></span>':''}
+        </div>`;
+      }).join(''):`<div class="em" style="grid-column:1/-1">${pfTab==='saved'?'لا توجد منشورات محفوظة':(pfTab==='reels'?'لا توجد ريلز بعد':'لا توجد منشورات بعد')}</div>`}
+    </div>`;
+}
+
+async function openProfile(u){
+  if(!u)return;
+  pfTab='posts';
+  if(u===me.username){
+    tab='profile';
+    await render();
+    return;
+  }
+  const prevTab=tab;
+  const prevPeer=peer;
+  await loadUsers();
+  const [ps,rs]=await Promise.all([api('/api/posts'),api('/api/reels')]);
+  const user=users.find(x=>x.username===u);
+  if(!user)return toast('المستخدم غير موجود');
+  const myPosts=ps.filter(p=>p.username===u), myReels=rs.filter(r=>r.username===u);
+  const isF=(me.following||[]).includes(u), isB=(me.blocked||[]).includes(u);
+  const linksHtml=(user.links||[]).length?`<div class="pf-links">${user.links.map(l=>{
+    const href=/^https?:\/\//i.test(l.url)?l.url:'https://'+l.url;
+    return `<a class="pf-link" href="${esc(href)}" target="_blank" rel="noopener"><i class="fa-solid fa-link"></i> ${esc(l.title)}</a>`;
+  }).join('')}</div>`:'';
+
+  modal(`
+    <div id="m-pf-view">
+      <div class="pf-top" style="padding:0 0 10px;border-bottom:1px solid var(--bd)">
+        <div style="display:flex;align-items:center;gap:6px">
+          <b style="font-size:17px">${esc(user.username)}</b>
+          ${user.isPrivate?'<i class="fa-solid fa-lock" style="font-size:12px;color:var(--tx2)"></i>':''}
+        </div>
+      </div>
+      <div class="pf" style="padding:12px 0">
+        <img class="av" src="${A(user.avatar)}">
+        <div class="cn">
+          <div><b>${myPosts.length}</b><small>منشور</small></div>
+          <div onclick="showFollowList('المتابِعون',${esc(JSON.stringify(user.followers||[]))})"><b>${(user.followers||[]).length}</b><small>متابع</small></div>
+          <div onclick="showFollowList('يتابع',${esc(JSON.stringify(user.following||[]))})"><b>${(user.following||[]).length}</b><small>يتابع</small></div>
+        </div>
+      </div>
+      <div class="pf-bio" style="padding:0 0 10px">
+        <b>${esc(user.name)}</b>
+        ${user.bio?`<p>${esc(user.bio)}</p>`:''}
+        ${linksHtml}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="b s ${isF?'g':''}" style="flex:1" onclick="closeModal();toggleFollow('${esc(u)}')">${isF?'متابَع':'متابعة'}</button>
+        <button class="b s g" style="flex:1" onclick="closeModal();openChat('${esc(u)}')">مراسلة</button>
+        <button class="b s ${isB?'g':'r'}" onclick="closeModal();toggleBlock('${esc(u)}',${isB})">${isB?'فك الحظر':'حظر'}</button>
+      </div>
+      <div class="pf-grid">
+        ${myPosts.length?myPosts.map(p=>`<div class="pf-cell" onclick="closeModal();openPostModal('${esc(p.id)}')">${p.image?`<img src="${esc(p.image)}" loading="lazy">`:`<div class="pf-txt">${esc(p.caption||'منشور')}</div>`}</div>`).join(''):'<div class="em" style="grid-column:1/-1">لا توجد منشورات</div>'}
+      </div>
+    </div>
+  `);
+  tab=prevTab;
+  peer=prevPeer;
+}
+
+async function editProf(){
+  const links=Array.isArray(me.links)?me.links:[];
+  const l0=links[0]||{title:'',url:''};
+  modal(`<h3>تعديل الملف الشخصي</h3>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+      <img id="ep-av" class="av" src="${A(me.avatar)}" style="width:56px;height:56px">
+      <button type="button" class="b s g" onclick="pickEditAvatar()">تغيير الصورة الشخصية</button>
+    </div>
+    <label style="font-size:12px;color:var(--tx2)">الاسم الكامل</label>
+    <input id="ep-name" value="${esc(me.name||'')}" placeholder="الاسم">
+    <label style="font-size:12px;color:var(--tx2)">النبذة التعريفية (Bio)</label>
+    <textarea id="ep-bio" rows="2" placeholder="اكتب نبذة عنك...">${esc(me.bio||'')}</textarea>
+    <label style="font-size:12px;color:var(--tx2)">رابط خارجي (عنوان + رابط)</label>
+    <input id="ep-ltitle" value="${esc(l0.title||'')}" placeholder="عنوان الرابط (مثال: حسابي الآخر)">
+    <input id="ep-lurl" value="${esc(l0.url||'')}" placeholder="https://example.com">
+    <label style="display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px;cursor:pointer">
+      <input type="checkbox" id="ep-priv" ${me.isPrivate?'checked':''}>
+      <span>حساب خاص (يتطلب موافقة على المتابعة)</span>
+    </label>
+    <button class="b" onclick="saveProfile()">حفظ التغييرات</button>`);
+}
+let tempAvatarData=null;
+async function pickEditAvatar(){
+  const d=await pick('image/*',500);
+  if(!d)return;
+  tempAvatarData=d;
+  const img=$('#ep-av');
+  if(img)img.src=d;
+}
+async function saveProfile(){
+  const name=($('#ep-name')?.value||'').trim();
+  const bio=($('#ep-bio')?.value||'').trim();
+  const ltitle=($('#ep-ltitle')?.value||'').trim();
+  const lurl=($('#ep-lurl')?.value||'').trim();
+  const isPrivate=!!$('#ep-priv')?.checked;
+  const links=lurl?[{title:ltitle||lurl,url:lurl}]:[];
+  const payload={name:name||me.name,bio,links,isPrivate};
+  if(tempAvatarData)payload.avatar=tempAvatarData;
+  try{
+    const updated=await api('/api/users/'+encodeURIComponent(me.username),'PUT',payload);
+    me={...me,...(updated.user||updated),...payload};
+    tempAvatarData=null;
+    await loadUsers();
+    closeModal();
+    toast('تم تحديث الملف الشخصي');
+    await render();
+  }catch{
+    toast('تعذر حفظ التعديلات');
+  }
+}
+
+function shareMyProfile(){
+  const url=`${location.origin}${location.pathname}?u=${encodeURIComponent(me.username)}`;
+  if(navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(url).then(()=>toast('تم نسخ رابط ملفك الشخصي')).catch(()=>prompt('انسخ الرابط:',url));
+  }else{
+    prompt('انسخ الرابط:',url);
+  }
+}
+
+async function toggleFollow(targetUser){
+  try{
+    const res=await api('/api/follow','POST',{from:me.username,to:targetUser});
+    if(Array.isArray(res.following))me.following=res.following;
+    else{
+      const set=new Set(me.following||[]);
+      if(set.has(targetUser))set.delete(targetUser);else set.add(targetUser);
+      me.following=[...set];
+    }
+    await loadUsers();
+    toast('تم تحديث حالة المتابعة');
+    await render();
+  }catch{
+    toast('تعذر إتمام العملية');
+  }
+}
+
+async function toggleBlock(targetUser,currentlyBlocked){
+  try{
+    const res=await api('/api/block','POST',{from:me.username,to:targetUser,unblock:!!currentlyBlocked});
+    if(Array.isArray(res.blocked))me.blocked=res.blocked;
+    else{
+      const set=new Set(me.blocked||[]);
+      if(currentlyBlocked)set.delete(targetUser);else set.add(targetUser);
+      me.blocked=[...set];
+    }
+    toast(currentlyBlocked?'تم فك الحظر':'تم حظر المستخدم');
+    await render();
+  }catch{
+    toast('تعذر تحديث الحظر');
+  }
+}
+
+function openSettings(){
+  const blockedList=me.blocked||[];
+  modal(`<h3>الإعدادات</h3>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="b g" onclick="closeModal();editProf()"><i class="fa-solid fa-user-pen"></i> تعديل الملف الشخصي</button>
+      <button class="b g" onclick="toggleDarkMode()"><i class="fa-solid fa-circle-half-stroke"></i> تبديل الوضع الليلي / النهاري</button>
+      <div style="border-top:1px solid var(--bd);padding-top:10px">
+        <b style="font-size:13px">المحظورون (${blockedList.length})</b>
+        ${blockedList.length?blockedList.map(b=>`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:13px"><span>@${esc(b)}</span><button class="b s g" onclick="toggleBlock('${esc(b)}',true);closeModal()">فك الحظر</button></div>`).join(''):'<div style="font-size:12px;color:var(--tx2);margin-top:4px">لا يوجد مستخدمون محظورون</div>'}
+      </div>
+      <button class="b r" style="margin-top:6px" onclick="executeLogout(true)"><i class="fa-solid fa-right-from-bracket"></i> تسجيل الخروج</button>
+    </div>`);
+}
+
+function toggleDarkMode(){
+  const isDark=document.body.classList.toggle('dark');
+  try{localStorage.setItem('mi_dark',isDark?'1':'0')}catch{}
+  toast(isDark?'تم تفعيل الوضع الليلي':'تم تفعيل الوضع النهاري');
+}
+
+function executeLogout(clearSession){
+  if(clearSession){
+    try{localStorage.removeItem('mi_user');localStorage.removeItem('mi_guest')}catch{}
+    if(sock&&me)sock.emit('user:offline',{username:me.username});
+    me=null;
+  }
+  closeModal();
+  if(typeof showAuthScreen==='function')showAuthScreen();
+  else location.reload();
+}
+
+/* ===== مستمعات أحداث السوكيت المباشرة (Socket.IO) ===== */
+function bindSocketEvents(){
+  if(!sock||sock._boundFifthPart)return;
+  sock._boundFifthPart=true;
+
+  sock.on('message:new',async d=>{
+    if(!me)return;
+    if(peer&&(d.from===peer||d.to===peer)&&(d.from===me.username||d.to===me.username)){
+      await loadChat();
+    }else if(d.to===me.username&&d.from!==me.username){
+      dot('#dm',1);
+      toast(`رسالة جديدة من @${d.from}`);
+      if(tab==='chats'&&!peer)await chats();
+    }
+  });
+
+  sock.on('message:updated',async d=>{
+    if(!me||!peer)return;
+    if(d.from===peer||d.to===peer||d.from===me.username||d.to===me.username){
+      await loadChat();
+    }
+  });
+
+  sock.on('message:deleted',async d=>{
+    if(!me||!peer)return;
+    if(d.from===peer||d.to===peer||d.from===me.username||d.to===me.username){
+      await loadChat();
+    }
+  });
+
+  sock.on('typing:start',d=>{
+    if(!peer||d.from!==peer||d.to!==me?.username)return;
+    const bar=$('#typing-bar');
+    const txt=$('#typing-txt');
+    if(txt)txt.textContent=`${d.from} يكتب الآن...`;
+    bar?.classList.remove('hid');
+  });
+
+  sock.on('typing:stop',d=>{
+    if(!peer||d.from!==peer||d.to!==me?.username)return;
+    $('#typing-bar')?.classList.add('hid');
+  });
+
+  sock.on('user:status',async d=>{
+    await loadUsers();
+    if(peer&&d.username===peer){
+      $('#chs').textContent=d.online?'متصل الآن':('آخر ظهور: '+(d.lastSeen||'متاح'));
+    }
+    if(tab==='chats'&&!peer)await chats();
+  });
+
+  sock.on('notif:new',d=>{
+    if(!me||d.to!==me.username)return;
+    dot('#dn',1);
+    toast(d.text||'إشعار جديد');
+  });
+
+  sock.on('call:offer',d=>{
+    if(!me||d.to!==me.username)return;
+    handleIncomingCall(d);
+  });
+
+  sock.on('call:answer',d=>{
+    if(!me||d.to!==me.username)return;
+    handleCallAnswer(d);
+  });
+
+  sock.on('call:ice',d=>{
+    if(!me||d.to!==me.username)return;
+    handleRemoteIce(d);
+  });
+
+  sock.on('call:end',d=>{
+    if(!me)return;
+    if(!callPeer||d.from===callPeer||d.to===me.username){
+      endCall(false);
+      toast('تم إنهاء المكالمة');
+    }
+  });
+}
+if(typeof sock!=='undefined'&&sock)bindSocketEvents();
+  
