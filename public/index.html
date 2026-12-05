@@ -149,5 +149,224 @@ input[type=color]{height:40px;padding:2px;cursor:pointer}
 .call-btn.end{background:var(--rd)}
 .call-btn.acc{background:#2ecc71}
 .call-btn.mute{background:rgba(255,255,255,.2)}
+/* Modals & Settings */
+.mo{position:fixed;inset:0;background:#000a;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px}
+.mc{background:var(--bg);border-radius:16px;width:100%;max-width:420px;max-height:85vh;overflow-y:auto;padding:18px}.mc h3{margin-bottom:12px;font-size:17px}
+.nt{padding:10px 0;border-bottom:1px solid var(--bd);font-size:14px}
+.set-row{display:flex;align-items:center;justify-content:space-between;padding:13px 0;border-bottom:1px solid var(--bd);font-size:14px;gap:10px}
+.set-row[onclick]{cursor:pointer}
+.set-row label{display:flex;align-items:center;gap:10px;cursor:pointer;flex:1}
+.set-row i{color:var(--tx2)}
+.sw{width:42px;height:24px;appearance:none;-webkit-appearance:none;background:var(--bd);border-radius:99px;position:relative;cursor:pointer;margin:0;padding:0;border:0;flex-shrink:0;transition:.2s}
+.sw:checked{background:var(--ac)}
+.sw::after{content:'';position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw:checked::after{right:21px}
+.link-box{background:var(--bg3);border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:8px;position:relative}
+.link-row{display:flex;align-items:center;gap:8px;background:var(--bg3);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:13px}
+.link-row div{flex:1;min-width:0}.link-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right}
+.link-row i{cursor:pointer;color:var(--rd)}
+.theme-card{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--bd);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.color-dots{display:flex;gap:6px;align-items:center}
+.color-dots span{width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.2);display:inline-block}
 
+/* Instagram Profile Style */
+.pf-top{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--bd)}
+.pf{display:flex;align-items:center;gap:22px;padding:16px 16px 10px}
+.pf .av{width:84px;height:84px;border:1px solid var(--bd);padding:2px}
+.cn{display:flex;justify-content:space-around;flex:1;text-align:center;font-size:14px}
+.cn>div{cursor:pointer;padding:4px 6px;border-radius:8px}
+.cn>div:hover{background:var(--bg2)}
+.cn b{font-size:16px;display:block}
+.pf-bio{padding:0 16px 10px;font-size:13.5px;line-height:1.5}
+.pf-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pf-link{display:inline-flex;align-items:center;gap:5px;background:var(--bg2);color:var(--ac);padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;text-decoration:none}
+.pf-tabs{display:flex;border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);margin-top:8px}
+.pf-tabs button{flex:1;background:none;border:0;padding:10px;font-size:18px;color:var(--tx2);border-bottom:2px solid transparent}
+.pf-tabs button.on{color:var(--tx);border-bottom-color:var(--tx)}
+.gr{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.gr-item{position:relative;aspect-ratio:1;background:var(--bg2);overflow:hidden;cursor:pointer}
+.gr-item img,.gr-item video{width:100%;height:100%;object-fit:cover;display:block}
+.gr-txt{padding:8px;font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center;height:100%;overflow:hidden}
+.gr-badge{position:absolute;top:6px;left:6px;color:#fff;text-shadow:0 1px 4px #000;font-size:13px}
+
+/* Admin & Toast */
+#adm{position:fixed;inset:0;background:var(--bg);z-index:80;overflow-y:auto;padding:16px}.ac{max-width:900px;margin:0 auto}
+.sg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}.sb{border:1px solid var(--bd);border-radius:12px;padding:14px;text-align:center}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 16px}td,th{border:1px solid var(--bd);padding:8px;text-align:right}
+#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:#262626;color:#fff;padding:10px 18px;border-radius:20px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:90%}#toast.on{opacity:1}
+html.ses #auth{display:none!important}#boot{display:none;position:fixed;inset:0;align-items:center;justify-content:center;font-size:15px;color:var(--tx2);background:var(--bg)}html.ses #boot{display:flex}
+#wake{position:fixed;top:0;left:0;right:0;background:var(--ac);color:#fff;text-align:center;padding:9px;font-size:13px;z-index:100}
+</style>
+</head>
+<body>
+
+<div id="auth" class="aw"><div class="ab">
+<div class="logo">Mi</div><p class="sub">تواصل، شارك لحظاتك، واستكشف العالم</p>
+
+<div id="saved-box" class="hid"></div>
+
+<form id="fl">
+<input id="lu" placeholder="اسم المستخدم" autocomplete="username" autocapitalize="none" required>
+<input id="lp" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
+<button class="b" type="submit">تسجيل الدخول</button>
+<button class="b g" type="button" onclick="authMode('r')">إنشاء حساب جديد</button>
+<button class="b g" type="button" onclick="guestLogin()">دخول كضيف</button>
+<p id="back-saved" class="hid" style="margin-top:14px;font-size:13px"><span class="lk" onclick="renderSavedAccounts()">العودة للحسابات المحفوظة</span></p>
+</form>
+
+<form id="fr" class="hid">
+<img id="rv" class="pv" src="" onclick="pickReg()"><small style="margin:4px 0 10px;color:var(--ac);cursor:pointer" onclick="pickReg()">اختر صورة الملف الشخصي</small>
+<input id="rn" placeholder="الاسم الظاهر" required>
+<input id="ru" placeholder="اسم المستخدم (إنجليزي)" autocapitalize="none" required>
+<input id="rp" type="password" placeholder="كلمة المرور" required>
+<input id="rc" type="password" placeholder="تأكيد كلمة المرور" required>
+<button class="b" type="submit">إنشاء الحساب</button>
+<p style="margin-top:16px;font-size:14px">لديك حساب؟ <span class="lk" onclick="authMode('l')">تسجيل الدخول</span></p>
+</form>
+</div></div>
+
+<div id="app" class="hid">
+<header class="hd"><div class="logo" onclick="go('home')" style="cursor:pointer">Mi</div>
+<div class="ic">
+  <span onclick="searchUsers()" title="بحث"><i class="fa-solid fa-magnifying-glass"></i></span>
+  <span onclick="notifs()" title="الإشعارات"><i class="fa-regular fa-heart"></i><b id="dn" class="dt hid"></b></span>
+  <span onclick="go('chats')" title="الرسائل" style="position:relative"><i class="fa-regular fa-paper-plane"></i><b id="dm" class="dt hid"></b></span>
+</div>
+</header>
+<div id="up-bar" class="up-bar hid"><i class="fa-solid fa-cloud-arrow-up" style="color:var(--ac)"></i><span id="up-txt">جاري النشر...</span><div class="up-track"><div id="up-fill" class="up-fill"></div></div><b id="up-pct" style="font-size:11px">0%</b></div>
+<main id="main"></main>
+<nav class="nav">
+<button data-t="home" onclick="go('home')"><i class="fa-solid fa-house"></i></button>
+<button data-t="search" onclick="searchUsers()"><i class="fa-solid fa-magnifying-glass"></i></button>
+<button data-t="plus" onclick="go('plus')"><i class="fa-regular fa-square-plus"></i></button>
+<button data-t="reels" onclick="go('reels')"><i class="fa-solid fa-clapperboard"></i></button>
+<button data-t="profile" onclick="go('profile')"><img id="nav-av" class="nav-av" src=""></button>
+</nav></div>
+
+<div id="chat" class="hid"></div><div id="call-box" class="hid"></div><div id="sv" class="hid"></div><div id="modal" class="hid"></div><div id="adm" class="hid"></div><div id="toast"></div><div id="boot">جاري التحميل...</div><div id="wake" class="hid">الخادم يستيقظ... سيتم الاتصال واستعادة بياناتك تلقائياً</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const AV="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect width='10' height='10' fill='%23c7c7c7'/%3E%3Ccircle cx='5' cy='4' r='2' fill='%23fff'/%3E%3C/svg%3E";
+const A=x=>esc(x||AV);
+let me=null,tok=null,tab='home',sock=null,peer=null,vu=null,users=[],stories=[],postsCache=[],reelsCache=[],chatThemesCache=[],regAv='',pImg='',rVid='',rec=null,recChunks=[],pfTab='posts',editAv='',editLinks=[],admThemeImg='';
+
+if(localStorage.getItem('mi_theme'))document.documentElement.dataset.theme=localStorage.getItem('mi_theme');
+$('#nav-av').src=AV;
+
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
+async function api(u,m='GET',b,h){
+  const t=localStorage.getItem('mi_token');
+  const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json',...(t?{'x-token':t}:{}),...h},body:b?JSON.stringify(b):undefined}).catch(()=>null);
+  if(!r){toast('تعذر الاتصال بالخادم');throw {net:true}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){toast(d.error||'حدث خطأ');throw {status:r.status,error:d.error}}
+  if(m!=='GET'&&!u.includes('/api/reels'))scheduleBackup();
+  return d;
+}
+
+// إرسال JSON مع تتبع نسبة الرفع (للصور والفيديو والصوت)
+function xhrPost(url,body,onProg){
+  return new Promise((res,rej)=>{
+    const x=new XMLHttpRequest();
+    x.open('POST',url);
+    x.setRequestHeader('Content-Type','application/json');
+    const t=localStorage.getItem('mi_token');
+    if(t)x.setRequestHeader('x-token',t);
+    if(onProg)x.upload.onprogress=e=>{if(e.lengthComputable)onProg(e.loaded/e.total)};
+    x.onload=()=>{
+      let d={};try{d=JSON.parse(x.responseText||'{}')}catch{}
+      if(x.status>=200&&x.status<300)res(d);else{toast(d.error||'فشل الإرسال');rej({status:x.status,error:d.error})}
+    };
+    x.onerror=()=>{toast('تعذر الاتصال بالخادم');rej({net:true})};
+    x.send(JSON.stringify(body));
+  });
+}
+// شريط التحميل في أعلى الشاشة الرئيسية أثناء نشر منشور أو ريل أو قصة
+async function uploadWithProgress(url,body,label){
+  const bar=$('#up-bar'),fill=$('#up-fill'),txt=$('#up-txt'),pct=$('#up-pct');
+  txt.textContent=label||'جاري النشر...';
+  fill.style.width='6%';pct.textContent='6%';
+  bar.classList.remove('hid');
+  try{
+    const d=await xhrPost(url,body,f=>{const p=Math.min(95,Math.max(6,Math.round(f*95)));fill.style.width=p+'%';pct.textContent=p+'%'});
+    fill.style.width='100%';pct.textContent='100%';
+    setTimeout(()=>bar.classList.add('hid'),700);
+    setTimeout(()=>scheduleBackup(),3000);
+    return d;
+  }catch(e){
+    bar.classList.add('hid');
+    throw e;
+  }
+}
+
+const dot=(id,on)=>$(id).classList.toggle('hid',!on);
+function pick(accept,max){return new Promise(res=>{
+  const i=document.createElement('input');i.type='file';i.accept=accept;
+  i.onchange=()=>{const f=i.files[0];if(!f)return res(null);
+    if(max&&accept.startsWith('image/')){
+      const fr=new FileReader();
+      fr.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.8))};im.onerror=()=>{toast('تعذر قراءة الصورة');res(null)};im.src=fr.result};
+      fr.readAsDataURL(f);
+    }else{
+      if(f.size>30e6){toast('حجم الملف كبير جداً (الحد 30 ميغابايت)');return res(null)}
+      const fr=new FileReader();fr.onload=()=>res(fr.result);fr.readAsDataURL(f);
+    }
+  };
+  i.click();
+})}
+function modal(h){const m=$('#modal');m.innerHTML='<div class="mo" onclick="if(event.target===this)closeModal()"><div class="mc">'+h+'</div></div>';m.classList.remove('hid')}
+function closeModal(){$('#modal').classList.add('hid');$('#modal').innerHTML=''}
+function theme(){const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;localStorage.setItem('mi_theme',n)}
+
+/* ===== الحسابات المحفوظة + الدخول + الخروج ===== */
+function getSavedAccounts(){try{return JSON.parse(localStorage.getItem('mi_saved_accounts')||'[]')}catch{return[]}}
+function setSavedAccounts(list){localStorage.setItem('mi_saved_accounts',JSON.stringify(list))}
+function removeSavedAccount(u){
+  setSavedAccounts(getSavedAccounts().filter(x=>x.username!==u));
+  renderSavedAccounts();
+}
+function renderSavedAccounts(){
+  const list=getSavedAccounts();
+  const box=$('#saved-box');
+  $('#fr').classList.add('hid');
+  if(!list.length){
+    box.classList.add('hid');
+    $('#fl').classList.remove('hid');
+    $('#back-saved').classList.add('hid');
+    return;
+  }
+  $('#fl').classList.add('hid');
+  box.classList.remove('hid');
+  box.innerHTML=list.map(acc=>`
+    <div class="saved-card">
+      <i class="fa-solid fa-xmark saved-del" title="إزالة الحساب" onclick="removeSavedAccount('${esc(acc.username)}')"></i>
+      <img src="${A(acc.avatar)}">
+      <div style="flex:1;min-width:0">
+        <b>${esc(acc.name||acc.username)}</b>
+        <small>@${esc(acc.username)}</small>
+        <button class="b s" style="margin-top:6px;width:100%" onclick="loginSavedAccount('${esc(acc.username)}')">${acc.quickToken?'تسجيل الدخول':'تسجيل الدخول (بكلمة المرور)'}</button>
+      </div>
+    </div>`).join('')+`
+    <button class="b g" type="button" onclick="authMode('l')">تسجيل الدخول بحساب آخر</button>
+    <button class="b" type="button" onclick="authMode('r')">إنشاء حساب جديد</button>`;
+}
+// دخول مباشر إذا كان الحساب محفوظاً مع بيانات الدخول، وإلا يطلب كلمة المرور
+async function loginSavedAccount(username){
+  const acc=getSavedAccounts().find(x=>x.username===username);
+  if(!acc)return authMode('l');
+  if(acc.quickToken){
+    localStorage.setItem('mi_token',acc.quickToken);
+    localStorage.setItem('mi_me',JSON.stringify({username:acc.username,name:acc.name,avatar:acc.avatar,bio:'',links:[],savedPosts:[],followers:[],following:[],followRequests:[],blocked:[]}));
+    return bootstrap();
+  }
+  authMode('l');
+  $('#lu').value=username;
+  $('#lp').value='';
+  $('#lp').focus();
+  toast('أدخل كلمة المرور للمتابعة');
+}
+
+                                                                                                                                                                         
   
