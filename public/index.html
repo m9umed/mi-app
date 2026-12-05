@@ -120,4 +120,202 @@ html.ses #auth{display:none!important}#boot{display:none;position:fixed;inset:0;
 </form>
 </div></div>
 
-  
+  <div id="app" class="hid">
+<header class="hd"><div class="logo">Mi</div>
+<div class="ic"><span onclick="searchUsers()"><i class="fa-solid fa-magnifying-glass"></i></span><span onclick="theme()"><i class="fa-regular fa-moon"></i></span><span onclick="notifs()"><i class="fa-regular fa-heart"></i><b id="dn" class="dt hid"></b></span></div></header>
+<main id="main"></main>
+<nav class="nav">
+<button data-t="home" onclick="go('home')"><i class="fa-solid fa-house"></i></button>
+<button data-t="reels" onclick="go('reels')"><i class="fa-solid fa-clapperboard"></i></button>
+<button data-t="plus" onclick="go('plus')"><i class="fa-regular fa-square-plus"></i></button>
+<button data-t="chats" onclick="go('chats')" style="position:relative"><i class="fa-regular fa-paper-plane"></i><b id="dm" class="dt hid"></b></button>
+<button data-t="profile" onclick="go('profile')"><i class="fa-regular fa-user"></i></button>
+</nav></div>
+
+<div id="chat" class="hid"></div><div id="sv" class="hid"></div><div id="modal" class="hid"></div><div id="adm" class="hid"></div><div id="toast"></div><div id="boot">جاري التحميل...</div><div id="wake" class="hid">الخادم يستيقظ... سيتم الاتصال واستعادة بياناتك تلقائياً</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const AV="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect width='10' height='10' fill='%23c7c7c7'/%3E%3Ccircle cx='5' cy='4' r='2' fill='%23fff'/%3E%3C/svg%3E";
+const A=x=>esc(x||AV);
+let me=null,tok=null,tab='home',sock=null,peer=null,vu=null,users=[],stories=[],postsCache=[],reelsCache=[],regAv='',pImg='',rVid='',cImg='',rec=null,recChunks=[];
+
+if(localStorage.getItem('mi_theme'))document.documentElement.dataset.theme=localStorage.getItem('mi_theme');
+
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
+async function api(u,m='GET',b,h){
+  const t=localStorage.getItem('mi_token');
+  const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json',...(t?{'x-token':t}:{}),...h},body:b?JSON.stringify(b):undefined}).catch(()=>null);
+  if(!r){toast('تعذر الاتصال بالخادم');throw {net:true}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){toast(d.error||'حدث خطأ');throw {status:r.status}}
+  if(m!=='GET')scheduleBackup();
+  return d;
+}
+const dot=(id,on)=>$(id).classList.toggle('hid',!on);
+function pick(accept,max){return new Promise(res=>{
+  const i=document.createElement('input');i.type='file';i.accept=accept;
+  i.onchange=()=>{const f=i.files[0];if(!f)return res(null);
+    if(max&&accept.startsWith('image/')){
+      const fr=new FileReader();
+      fr.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.8))};im.src=fr.result};
+      fr.readAsDataURL(f);
+    }else{
+      if(f.size>30e6){toast('حجم الملف كبير جداً');return res(null)}
+      const fr=new FileReader();fr.onload=()=>res(fr.result);fr.readAsDataURL(f);
+    }
+  };
+  i.click();
+})}
+function modal(h){const m=$('#modal');m.innerHTML='<div class="mo" onclick="if(event.target===this)closeModal()"><div class="mc">'+h+'</div></div>';m.classList.remove('hid')}
+function closeModal(){$('#modal').classList.add('hid');$('#modal').innerHTML=''}
+function theme(){const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;localStorage.setItem('mi_theme',n)}
+
+/* ===== الدخول والضيف والمدير ===== */
+$('#rv').src=AV;
+function authMode(m){$('#fl').classList.toggle('hid',m!=='l');$('#fr').classList.toggle('hid',m!=='r')}
+async function pickReg(){const d=await pick('image/*',300);if(d){regAv=d;$('#rv').src=d}}
+function guestLogin(){
+  const gid='guest_'+Math.random().toString(36).slice(2,7);
+  me={name:'ضيف',username:gid,avatar:'',bio:'حساب ضيف مؤقت',isGuest:true,followers:[],following:[],followRequests:[],blocked:[]};
+  localStorage.setItem('mi_me',JSON.stringify(me));
+  start(true);
+}
+async function doLogin(username,password){
+  const d=await api('/api/login','POST',{username,password});
+  if(d.isAdmin){tok=d.adminToken;localStorage.setItem('mi_admin',tok);openAdmin()}
+  else{me=d.user;localStorage.setItem('mi_me',JSON.stringify(me));localStorage.setItem('mi_token',d.token);start()}
+}
+$('#fl').addEventListener('submit',async e=>{
+  e.preventDefault();
+  try{await doLogin($('#lu').value.trim(),$('#lp').value)}catch{}
+});
+$('#fr').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const name=$('#rn').value.trim(),username=$('#ru').value.trim().toLowerCase(),password=$('#rp').value;
+  if(!/^[a-z0-9_.]{3,20}$/.test(username))return toast('اسم المستخدم: 3-20 حرفاً إنجليزياً أو أرقاماً أو _ أو .');
+  if(password.length<4)return toast('كلمة المرور قصيرة جداً');
+  if(password!==$('#rc').value)return toast('كلمتا المرور غير متطابقتين');
+  try{
+    await api('/api/register','POST',{name,username,password,avatar:regAv});
+    await doLogin(username,password);
+  }catch{}
+});
+async function logout(){
+  const u=me&&me.username;
+  ['mi_me','mi_token','mi_admin'].forEach(k=>localStorage.removeItem(k));
+  try{if(u)await idb.del('backup:'+u)}catch{}
+  location.reload();
+}
+
+function conn(){
+  if(typeof io==='undefined'){sock=null;return}
+  sock=io();
+  sock.on('connect',()=>{if(me)sock.emit('user:online',me.username)});
+  sock.on('admin:refresh',()=>{if(tok)admRefresh()});
+  sock.on('stories:updated',()=>{if(tab==='home'&&$('#sv').classList.contains('hid'))keep()});
+  sock.on('message:new',m=>{
+    if(!me||(m.to!==me.username&&m.from!==me.username))return;
+    if(peer&&(m.from===peer||m.to===peer))loadChat();
+    else if(m.to===me.username){dot('#dm',1);if(tab==='chats'&&$('#chat').classList.contains('hid'))render()}
+  });
+  sock.on('message:updated',()=>{if(peer)loadChat()});
+  sock.on('notification:new',d=>{if(me&&(d.to===me.username||d.to==='ALL'))dot('#dn',1)});
+}
+async function loadUsers(){
+  users=await api('/api/users');
+  if(!me||me.isGuest)return;
+  const f=users.find(x=>x.username===me.username);
+  if(!f){toast('هذا الحساب غير موجود');return logout()}
+  me=f;localStorage.setItem('mi_me',JSON.stringify(me));
+}
+async function start(isGuest=false,quiet=false){
+  try{await loadUsers()}catch{}
+  $('#auth').classList.add('hid');$('#app').classList.remove('hid');
+  if(!sock)conn();else if(sock.emit)sock.emit('user:online',me.username);
+  if(isGuest&&!quiet)toast('أهلاً بك في وضع الضيف');
+  go('home');
+  if(!isGuest)startBackupLoop();
+}
+
+/* ===== التنقل ===== */
+function setNav(t){$$('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
+function go(t){
+  if(t==='plus')return plusMenu();
+  tab=t;setNav(t);if(t==='profile')vu=me.username;render();
+}
+function openProfile(u){closeModal();vu=u;tab='profile';setNav(u===me.username?'profile':'');render();scrollTo(0,0)}
+async function render(){
+  try{
+    if(tab==='home')await home();else if(tab==='reels')await reels();
+    else if(tab==='chats')await chats();else await profile(vu||me.username);
+  }catch{
+    $('#main').innerHTML='<div class="em">تعذر التحميل، حاول مجدداً</div>';
+  }
+}
+async function keep(){const y=scrollY;await render();scrollTo(0,y)}
+  /* ===== زر النشر (+) والقصص والمنشورات ===== */
+function plusMenu(){
+  modal(`<h3>إنشاء جديد</h3><button class="b" onclick="closeModal();addPost()"><i class="fa-regular fa-square-plus"></i> نشر منشور</button><button class="b g" onclick="closeModal();addReel()"><i class="fa-solid fa-clapperboard"></i> نشر ريلز</button><button class="b g" onclick="closeModal();addStory()"><i class="fa-solid fa-circle-plus"></i> إضافة قصة</button>`);
+}
+const post=p=>{
+  const L=(p.likes||[]).includes(me.username);
+  return `<article class="pc"><div class="ph" onclick="openProfile('${esc(p.username)}')"><img src="${A(p.avatar)}"><b>${esc(p.name||p.username)}</b>${p.username===me.username?`<i class="fa-solid fa-trash x" onclick="event.stopPropagation();delPost('${esc(p.id)}')"></i>`:''}</div>
+  ${p.image?`<img class="pm" src="${esc(p.image)}">`:`<div class="pt">${esc(p.caption)}</div>`}
+  <div class="pa"><i class="${L?'fa-solid red':'fa-regular'} fa-heart" onclick="likePost('${esc(p.id)}')"></i><i class="fa-regular fa-comment" onclick="$('#c${esc(p.id)}').focus()"></i><i class="fa-regular fa-paper-plane" onclick="sharePost('${esc(p.id)}')"></i></div>
+  <div class="pb"><b>${(p.likes||[]).length} إعجاب</b>${p.image&&p.caption?`<p><b>${esc(p.username)}</b> ${esc(p.caption)}</p>`:''}${(p.comments||[]).slice(-3).map(c=>`<p><b>${esc(c.username)}</b> ${esc(c.text)}</p>`).join('')}<small>${esc(p.createdAt)}</small>
+  <div class="cr"><input id="c${esc(p.id)}" placeholder="أضف تعليقاً..."><button onclick="comment('${esc(p.id)}')">نشر</button></div></div></article>`;
+};
+async function home(){
+  const [st,ps]=await Promise.all([api('/api/stories'),api('/api/posts')]);
+  stories=st;postsCache=ps;
+  const g={};st.forEach(s=>(g[s.username]=g[s.username]||[]).push(s));
+  const mine=g[me.username];
+  let h=`<div class="stories"><div class="st" onclick="${mine?`viewStories('${esc(me.username)}')`:'addStory()'}"><div class="rw"><div class="ring ${mine?'':'none'}"><img src="${A(me.avatar)}"></div><span class="plus" onclick="event.stopPropagation();addStory()">+</span></div><small>قصتك</small></div>`;
+  Object.keys(g).filter(n=>n!==me.username).forEach(n=>{
+    const seen=g[n].every(s=>(s.viewers||[]).includes(me.username));
+    h+=`<div class="st" onclick="viewStories('${esc(n)}')"><div class="ring ${seen?'none':''}"><img src="${A(g[n][0].avatar)}"></div><small>${esc(g[n][0].name||n)}</small></div>`;
+  });
+  $('#main').innerHTML=h+'</div>'+(ps.length?ps.map(post).join(''):'<div class="em">لا توجد منشورات بعد. كن أول من ينشر!</div>');
+}
+async function likePost(id){try{await api('/api/posts/'+id+'/like','POST',{username:me.username});keep()}catch{}}
+async function comment(id){const t=$('#c'+id).value.trim();if(!t)return;try{await api('/api/posts/'+id+'/comment','POST',{username:me.username,text:t});keep()}catch{}}
+async function delPost(id){if(!confirm('حذف المنشور؟'))return;try{await api('/api/posts/'+id,'DELETE',{username:me.username});keep()}catch{}}
+async function sharePost(id){
+  const p=postsCache.find(x=>x.id===id);if(!p)return;
+  users=await api('/api/users');
+  const friends=users.filter(u=>u.username!==me.username);
+  modal(`<h3>مشاركة المنشور لصديق</h3>`+(friends.length?friends.map(u=>`<div class="cl" style="padding:8px 0" onclick="sendSharedPost('${esc(u.username)}','${esc(id)}')"><img class="av" src="${A(u.avatar)}"><div><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div></div>`).join(''):'<div class="em">لا يوجد أصدقاء للمشاركة</div>'));
+}
+async function sendSharedPost(to,id){
+  const p=postsCache.find(x=>x.id===id);if(!p)return;
+  await api('/api/messages','POST',{from:me.username,to,text:'شارك منشوراً',sharedPost:{id:p.id,username:p.username,caption:p.caption,image:p.image}});
+  closeModal();toast('تمت مشاركة المنشور');
+}
+function addPost(){
+  pImg='';
+  modal(`<h3>منشور جديد</h3><textarea id="pcap" rows="3" placeholder="اكتب شيئاً..."></textarea><img id="ppv" class="pm hid" style="border-radius:8px;margin-bottom:6px"><button class="b g" onclick="pickPost()"><i class="fa-regular fa-image"></i> اختيار صورة</button><button class="b" onclick="savePost()">نشر</button>`);
+}
+async function pickPost(){const d=await pick('image/*',900);if(d){pImg=d;$('#ppv').src=d;$('#ppv').classList.remove('hid')}}
+async function savePost(){
+  const c=$('#pcap').value.trim();if(!c&&!pImg)return toast('اكتب نصاً أو اختر صورة');
+  try{await api('/api/posts','POST',{username:me.username,name:me.name,avatar:me.avatar,image:pImg,caption:c});closeModal();go('home')}catch{}
+}
+async function addStory(){
+  const d=await pick('image/*',900);if(!d)return;
+  try{await api('/api/stories','POST',{username:me.username,name:me.name,avatar:me.avatar,image:d});toast('تمت إضافة القصة');if(tab==='home')render()}catch{}
+}
+function viewStories(u){
+  const l=stories.filter(s=>s.username===u).reverse();let i=0,t;const v=$('#sv');v.classList.remove('hid');
+  const close=()=>{clearTimeout(t);v.classList.add('hid');v.innerHTML='';if(tab==='home')render()};
+  const show=()=>{
+    clearTimeout(t);if(i>=l.length)return close();const s=l[i];
+    if(!(s.viewers||[]).includes(me.username))api('/api/stories/'+s.id+'/view','POST',{viewer:me.username}).catch(()=>{});
+    v.innerHTML=`<div class="sbar">${l.map((_,k)=>`<i class="${k<i?'d':k==i?'a':''}"></i>`).join('')}</div><div class="sh"><img src="${A(s.avatar)}"><b>${esc(s.name||s.username)}</b><i class="fa-solid fa-xmark" id="sx"></i></div><img class="si" src="${esc(s.image)}"><div class="sv">${s.username===me.username?'<i class="fa-regular fa-eye"></i> '+(s.viewers||[]).length:''}</div>`;
+    $('#sx').onclick=close;v.querySelector('.si').onclick=()=>{i++;show()};t=setTimeout(()=>{i++;show()},5000);
+  };
+  show();
+}
+
+                                                                                                                  
