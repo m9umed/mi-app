@@ -1031,4 +1031,70 @@ async function backupNow(){
   bkBusy=true;
   try{
     const key='backup:'+me.username,cur=await idb.get(key);
-    let r=await jfetch('/api/ba
+    let r=await jfetch('/api/backup?v='+encodeURIComponent((cur&&cur.v)||''));
+    if(r.epoch!==curEpoch){await restoreIfNeeded(r.epoch);r=await jfetch('/api/backup')}
+    if(r.missing||r.unchanged)return;
+    await idb.set(key,{payload:r.payload,sig:r.sig,v:r.v,epoch:r.epoch,at:Date.now()});
+  }catch{}
+  finally{bkBusy=false}
+}
+function scheduleBackup(){clearTimeout(bkTimer);bkTimer=setTimeout(backupNow,2500)}
+function startBackupLoop(){
+  if(!startBackupLoop.on){
+    startBackupLoop.on=1;
+    setInterval(()=>{if(!document.hidden)backupNow()},30000);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)backupNow()});
+    navigator.storage?.persist?.().catch(()=>{});
+  }
+  backupNow();
+}
+
+/* ===== بدء التشغيل ===== */
+function showAuth(){
+  $('#app').classList.add('hid');$('#adm').classList.add('hid');$('#auth').classList.remove('hid');
+  document.documentElement.className='';
+  renderSavedAccounts();
+}
+function shell(){$('#auth').classList.add('hid');document.documentElement.className=''}
+async function waitServer(){
+  for(;;){
+    try{const r=await fetch('/api/boot',{cache:'no-store'});if(r.ok){$('#wake').classList.add('hid');return await r.json()}}catch{}
+    $('#wake').classList.remove('hid');
+    await new Promise(r=>setTimeout(r,3000));
+  }
+}
+async function bootstrap(){
+  window.__miOk=1;
+  try{await bootstrap2()}catch(e){console.error(e);showAuth()}
+}
+async function bootstrap2(){
+  const ta=localStorage.getItem('mi_admin'),tt=localStorage.getItem('mi_token');
+  let sm=null;try{sm=JSON.parse(localStorage.getItem('mi_me')||'null')}catch{}
+  if(ta){
+    shell();
+    await waitServer();
+    try{await api('/api/admin/overview','GET',null,{'x-admin-token':ta});tok=ta;openAdmin()}
+    catch(e){if(e&&e.status){localStorage.removeItem('mi_admin');showAuth()}}
+    return;
+  }
+  if(!sm||(!sm.isGuest&&!tt))return showAuth();
+  me=sm;
+  shell();$('#app').classList.remove('hid');
+  $('#main').innerHTML='<div class="em">جاري التحميل...</div>';
+  const b=await waitServer();
+  if(sm.isGuest)return start(true,true);
+  try{
+    await restoreIfNeeded(b.epoch);
+    const d=await api('/api/session','POST',{token:tt});
+    me=d.user;localStorage.setItem('mi_me',JSON.stringify(me));
+  }catch(e){
+    if(e&&e.status){['mi_me','mi_token'].forEach(k=>localStorage.removeItem(k));me=null;return showAuth()}
+  }
+  start();
+}
+bootstrap();
+</script>
+</body>
+</html>
+<!-- END-OF-FILE-MI -->
+  
