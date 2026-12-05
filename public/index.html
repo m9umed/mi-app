@@ -848,7 +848,596 @@ async function toggleVoice(){
     toast('جاري التسجيل... اضغط الميكروفون مرة أخرى للإرسال');
   }catch{toast('يرجى السماح بالوصول إلى الميكروفون من إعدادات المتصفح')}
 }
+let activeAudio=null,activeBtn=null;
+function playVoice(id,btn){
+  const au=$('#au_'+id);if(!au)return;
+  if(activeAudio&&activeAudio!==au){
+    activeAudio.pause();activeAudio.currentTime=0;
+    if(activeBtn)activeBtn.innerHTML='<i class="fa-solid fa-play"></i>';
+  }
+  const bar=$('#vw_'+id);
+  au.ontimeupdate=()=>{if(bar&&isFinite(au.duration)&&au.duration>0)bar.style.width=Math.min(100,(au.currentTime/au.duration)*100)+'%'};
+  au.onended=()=>{btn.innerHTML='<i class="fa-solid fa-play"></i>';if(bar)bar.style.width='0%';activeAudio=null;activeBtn=null};
+  if(au.paused){
+    au.volume=1;au.muted=false;
+    au.play().then(()=>{btn.innerHTML='<i class="fa-solid fa-pause"></i>';activeAudio=au;activeBtn=btn}).catch(()=>toast('تعذر تشغيل الصوت على هذا المتصفح'));
+  }else{
+    au.pause();btn.innerHTML='<i class="fa-solid fa-play"></i>';
+  }
+}
+function onChatImgReady(wrapId){
+  const w=document.getElementById(wrapId);
+  if(!w)return;w.classList.remove('loading');w.querySelector('.img-loader')?.remove();
+}
+async function loadChat(){
+  if(!peer)return;
+  const d=await api(`/api/messages/${me.username}/${peer}`);
+  if(!peer||!$('#ms'))return;
+  const uObj=users.find(x=>x.username===peer);
+  $('#chav').src=peer==='mi'?AV:(uObj?.avatar||AV);
+  $('#chn').textContent=peer==='mi'?'Mi (الإدارة)':(uObj?.name||peer);
+  $('#chs').textContent=d.peerOnline?'متصل الآن':('آخر ظهور: '+(d.peerLastSeen||'متاح'));
+  $('#ms').innerHTML=d.messages.map(m=>{
+    const mine=m.from===me.username;
+    const sp=m.sharedPost?`<div class="spcard"><b>@${esc(m.sharedPost.username)}</b>${m.sharedPost.image?`<img src="${esc(m.sharedPost.image)}">`:''}<p>${esc(m.sharedPost.caption||'')}</p></div>`:'';
+    const vo=m.audioUrl?`<div class="vplay"><button onclick="playVoice('${esc(m.id)}',this)"><i class="fa-solid fa-play"></i></button><div class="vwave"><i id="vw_${esc(m.id)}"></i></div><span style="font-size:11px">صوتية</span><audio id="au_${esc(m.id)}" src="${esc(m.audioUrl)}" preload="auto"></audio></div>`:'';
+    const wid='imw_'+esc(m.id);
+    const im=m.imageUrl?`<div id="${wid}" class="img-msg-wrap loading"><img src="${esc(m.imageUrl)}" onload="onChatImgReady('${wid}')" onerror="onChatImgReady('${wid}')"><div class="img-loader"><div class="spin"></div></div></div>`:'';
+    return `<div class="mb ${mine?'me':'th'}">${m.deleted?'<i>رسالة محذوفة</i>':`${sp}${vo}${im}${esc(m.text)}`}<div class="mm"><span>${esc(m.time)}${m.edited?' · معدّلة':''}</span>${mine&&!m.deleted?`<span><i class="fa-solid fa-pen" onclick="editMsg('${esc(m.id)}')"></i> <i class="fa-solid fa-trash" onclick="delMsg('${esc(m.id)}')"></i></span>`:''}</div></div>`;
+  }).join('')||'<div class="em">لا توجد رسائل بعد</div>';
+  $('#ms').scrollTop=$('#ms').scrollHeight;
+  applyChatTheme();
+}
+async function sendMsg(){
+  const t=$('#ci').value.trim();if(!t)return;
+  if(sock&&me&&peer)sock.emit('typing:stop',{from:me.username,to:peer});
+  try{await api('/api/messages','POST',{from:me.username,to:peer,text:t});$('#ci').value='';await loadChat()}catch{}
+}
+async function editMsg(id){const t=prompt('تعديل الرسالة:');if(!t||!t.trim())return;try{await api('/api/messages/'+id,'PUT',{text:t.trim()});await loadChat()}catch{}}
+async function delMsg(id){if(!confirm('حذف الرسالة؟'))return;try{await api('/api/messages/'+id,'DELETE');await loadChat()}catch{}}
 
+/* ===== المكالمات الصوتية والمرئية (WebRTC) ===== */
+let pc=null,localStream=null,callPeer=null,callIsVideo=false,micMuted=false,pendingOffer=null,pendingIce=[];
+const RTC_CFG={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
+
+function renderCallUI(title,status,incoming=false,isVideo=false){
+  const box=$('#call-box');
+  box.classList.remove('hid');
+  box.innerHTML=`
+    <div style="text-align:center">
+      <b>${esc(title)}</b>
+      <small id="call-st" style="color:#cbd5e1;font-size:13px;margin-top:4px">${esc(status)}</small>
+    </div>
+    <div class="call-videos">
+      <video id="remote-vid" autoplay playsinline class="${isVideo?'':'hid'}"></video>
+      <video id="local-vid" autoplay playsinline muted class="${isVideo?'':'hid'}"></video>
+      ${!isVideo?`<i class="fa-solid fa-phone-volume" style="font-size:56px;color:var(--ac)"></i><audio id="remote-aud" autoplay></audio>`:''}
+    </div>
+    <div class="call-btns">
+      ${incoming?`
+        <button class="call-btn acc" title="قبول" onclick="acceptIncomingCall()"><i class="fa-solid fa-phone"></i></button>
+        <button class="call-btn end" title="رفض" onclick="endCall(true)"><i class="fa-solid fa-phone-slash"></i></button>
+      `:`
+        <button class="call-btn mute" id="mute-btn" title="كتم الصوت" onclick="toggleMuteCall()"><i class="fa-solid fa-microphone"></i></button>
+        <button class="call-btn end" title="إنهاء" onclick="endCall(true)"><i class="fa-solid fa-phone-slash"></i></button>
+      `}
+    </div>`;
+}
+function newPeerConnection(){
+  pc=new RTCPeerConnection(RTC_CFG);
+  localStream.getTracks().forEach(tr=>pc.addTrack(tr,localStream));
+  pc.ontrack=e=>{
+    const rv=$('#remote-vid'),ra=$('#remote-aud');
+    if(callIsVideo&&rv)rv.srcObject=e.streams[0];
+    else if(ra)ra.srcObject=e.streams[0];
+  };
+  pc.onicecandidate=e=>{if(e.candidate&&sock&&callPeer)sock.emit('call:ice',{to:callPeer,from:me.username,candidate:e.candidate})};
+  pc.onconnectionstatechange=()=>{
+    if(!pc)return;
+    if(pc.connectionState==='connected'&&$('#call-st'))$('#call-st').textContent='متصل';
+    if(pc.connectionState==='failed'){endCall(true);toast('فشل الاتصال، حاول مجدداً')}
+  };
+}
+async function startCall(isVideo){
+  if(!peer||peer==='mi')return toast('اختر صديقاً للاتصال به');
+  if(!sock)return toast('الاتصال المباشر غير متاح حالياً');
+  if(!navigator.mediaDevices?.getUserMedia||typeof RTCPeerConnection==='undefined')return toast('المتصفح لا يدعم المكالمات');
+  if(pc||callPeer)return;
+  callPeer=peer;callIsVideo=isVideo;micMuted=false;pendingIce=[];
+  renderCallUI(callPeer,isVideo?'جاري الاتصال بالفيديو...':'جاري الاتصال صوتياً...',false,isVideo);
+  try{
+    localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:isVideo});
+    if(isVideo&&$('#local-vid'))$('#local-vid').srcObject=localStream;
+    newPeerConnection();
+    const offer=await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    sock.emit('call:offer',{to:callPeer,from:me.username,fromName:me.name,offer,isVideo});
+  }catch{
+    endCall(false);
+    toast('تعذر الوصول للكاميرا أو الميكروفون');
+  }
+}
+function handleIncomingCall(d){
+  if(pc||callPeer){if(sock&&me)sock.emit('call:end',{to:d.from,from:me.username});return}
+  callPeer=d.from;callIsVideo=!!d.isVideo;pendingOffer=d.offer;pendingIce=[];
+  renderCallUI(d.fromName||d.from,d.isVideo?'مكالمة فيديو واردة...':'مكالمة صوتية واردة...',true,callIsVideo);
+}
+async function flushIce(){
+  while(pendingIce.length&&pc&&pc.remoteDescription){
+    const c=pendingIce.shift();
+    try{await pc.addIceCandidate(new RTCIceCandidate(c))}catch{}
+  }
+}
+async function acceptIncomingCall(){
+  if(!pendingOffer||!callPeer)return;
+  const offer=pendingOffer;pendingOffer=null;
+  renderCallUI(callPeer,'جاري الاتصال...',false,callIsVideo);
+  try{
+    localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:callIsVideo});
+    if(callIsVideo&&$('#local-vid'))$('#local-vid').srcObject=localStream;
+    newPeerConnection();
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    await flushIce();
+    const answer=await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    sock.emit('call:answer',{to:callPeer,from:me.username,answer});
+  }catch{
+    endCall(true);
+    toast('تعذر فتح الميكروفون أو الكاميرا');
+  }
+}
+async function handleCallAnswer(d){
+  if(pc&&d.answer&&!pc.remoteDescription){
+    try{await pc.setRemoteDescription(new RTCSessionDescription(d.answer));await flushIce()}catch{}
+  }
+}
+async function handleRemoteIce(d){
+  if(!d||!d.candidate)return;
+  if(pc&&pc.remoteDescription){try{await pc.addIceCandidate(new RTCIceCandidate(d.candidate))}catch{}}
+  else pendingIce.push(d.candidate);
+}
+function toggleMuteCall(){
+  if(!localStream)return;
+  micMuted=!micMuted;
+  localStream.getAudioTracks().forEach(t=>t.enabled=!micMuted);
+  const b=$('#mute-btn');
+  if(b)b.innerHTML=micMuted?'<i class="fa-solid fa-microphone-slash"></i>':'<i class="fa-solid fa-microphone"></i>';
+}
+function endCall(notifyPeer){
+  if(notifyPeer&&callPeer&&sock&&me)sock.emit('call:end',{to:callPeer,from:me.username});
+  if(pc){try{pc.close()}catch{}pc=null}
+  if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null}
+  callPeer=null;pendingOffer=null;pendingIce=[];micMuted=false;
+  const box=$('#call-box');if(box){box.classList.add('hid');box.innerHTML=''}
+}
+
+/* ===== البحث والإشعارات والملف الشخصي ===== */
+function renderUserRows(list,emptyMsg='لا توجد نتائج مطابقة'){
+  return list.length?list.map(u=>`<div class="cl" style="padding:8px 0" onclick="openProfile('${esc(u.username)}')"><img class="av" src="${A(u.avatar)}"><div><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div></div>`).join(''):`<div class="em">${emptyMsg}</div>`;
+}
+// البحث: يعرض فقط من يطابق ما تكتبه (لا يعرض كل المستخدمين)
+async function searchUsers(){
+  try{users=await api('/api/users')}catch{return}
+  modal(`<h3>البحث عن أشخاص</h3>
+    <input id="sq" placeholder="اكتب الاسم أو @اسم_المستخدم للبحث..." oninput="filterUsers(this.value)" autocapitalize="none">
+    <div id="sres"><div class="em">اكتب اسم الشخص الذي تبحث عنه</div></div>`);
+  setTimeout(()=>$('#sq')?.focus(),50);
+}
+function filterUsers(q){
+  const k=q.trim().toLowerCase().replace(/^@/,'');
+  if(!k){$('#sres').innerHTML='<div class="em">اكتب اسم الشخص الذي تبحث عنه</div>';return}
+  const list=users.filter(u=>u.username!==me.username&&!(u.blocked||[]).includes(me.username)&&(u.username.includes(k)||(u.name||'').toLowerCase().includes(k)));
+  $('#sres').innerHTML=renderUserRows(list);
+}
+async function notifs(){
+  dot('#dn',0);
+  const list=await api('/api/notifications/'+me.username);
+  modal(`<h3>الإشعارات</h3>`+(list.length?list.map(n=>`<div class="nt"><b>@${esc(n.from)}</b> ${esc(n.text)}<small>${esc(n.time)}</small></div>`).join(''):'<div class="em">لا توجد إشعارات</div>'));
+}
+// قائمة المتابِعين / من يتابعهم
+function showFollowList(title,usernames){
+  const list=(usernames||[]).map(un=>users.find(x=>x.username===un)||{username:un,name:un,avatar:''});
+  modal(`<h3>${esc(title)} (${list.length})</h3>`+renderUserRows(list,'لا يوجد أحد هنا بعد'));
+}
+const gridItem=(x,k)=>{
+  const id=esc(x.id);
+  if(k==='reel')return `<div class="gr-item" onclick="openItem('reel','${id}')"><video src="${esc(x.video)}#t=0.1" preload="metadata" muted playsinline></video><i class="fa-solid fa-clapperboard gr-badge"></i></div>`;
+  return x.image?`<div class="gr-item" onclick="openItem('post','${id}')"><img src="${esc(x.image)}" loading="lazy"></div>`:`<div class="gr-item" onclick="openItem('post','${id}')"><div class="gr-txt">${esc(x.caption||'')}</div></div>`;
+};
+async function profile(u){
+  await loadUsers();
+  const [ps,rs]=await Promise.all([api('/api/posts'),api('/api/reels')]);
+  postsCache=ps;reelsCache=rs;
+  const isMe=u===me.username;
+  const user=isMe?me:users.find(x=>x.username===u);
+  if(!user)return $('#main').innerHTML='<div class="em">المستخدم غير موجود</div>';
+  const myPosts=ps.filter(p=>p.username===u),myReels=rs.filter(r=>r.username===u);
+  const savedList=isMe?ps.filter(p=>(me.savedPosts||[]).includes(p.id)):[];
+  const isF=(me.following||[]).includes(u),isB=(me.blocked||[]).includes(u);
+  const isReq=(user.followRequests||[]).includes(me.username);
+  const locked=!!user.isPrivate&&!isMe&&!isF;
+  if(pfTab==='saved'&&!isMe)pfTab='posts';
+  let items=myPosts,kind='post';
+  if(pfTab==='reels'){items=myReels;kind='reel'}
+  else if(pfTab==='saved'){items=savedList}
+  const linksHtml=(user.links||[]).length?`<div class="pf-links">${user.links.map(l=>{
+    const href=/^https?:\/\//i.test(l.url)?l.url:'https://'+l.url;
+    return `<a class="pf-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-link"></i> ${esc(l.title)}</a>`;
+  }).join('')}</div>`:'';
+  const grid=locked?`<div class="em"><i class="fa-solid fa-lock" style="font-size:34px;display:block;margin-bottom:10px"></i>هذا الحساب خاص<br><small>تابع الحساب لرؤية منشوراته</small></div>`
+    :items.length?`<div class="gr">${items.map(x=>gridItem(x,kind)).join('')}</div>`:'<div class="em">لا يوجد محتوى</div>';
+
+    $('#main').innerHTML=`
+    <div class="pf-top">
+      <div style="display:flex;align-items:center;gap:8px">
+        ${!isMe?`<i class="fa-solid fa-arrow-right" style="cursor:pointer;font-size:19px" onclick="go('home')"></i>`:''}
+        <b style="font-size:17px">${esc(user.username)}</b>
+        ${user.isPrivate?'<i class="fa-solid fa-lock" style="font-size:12px;color:var(--tx2)"></i>':''}
+      </div>
+      ${isMe&&!me.isGuest?`<i class="fa-solid fa-gear" style="font-size:22px;cursor:pointer" title="الإعدادات" onclick="openSettings()"></i>`:''}
+    </div>
+    <div class="pf">
+      <img class="av" src="${A(user.avatar)}">
+      <div class="cn">
+        <div onclick="pfTab='posts';render()"><b>${myPosts.length}</b><small>منشور</small></div>
+        <div onclick="showFollowList('المتابِعون',${esc(JSON.stringify(user.followers||[]))})"><b>${(user.followers||[]).length}</b><small>متابِع</small></div>
+        <div onclick="showFollowList('يتابع',${esc(JSON.stringify(user.following||[]))})"><b>${(user.following||[]).length}</b><small>يتابع</small></div>
+      </div>
+    </div>
+    <div class="pf-bio">
+      <b>${esc(user.name)}</b>
+      ${user.bio?`<p>${esc(user.bio)}</p>`:''}
+      ${linksHtml}
+    </div>
+    <div style="padding:0 16px 10px;display:flex;gap:8px;flex-wrap:wrap">
+      ${isMe?(me.isGuest?`<button class="b s" style="flex:1" onclick="executeLogout(false)">تسجيل حساب أو دخول</button>`:`<button class="b s g" style="flex:1" onclick="editProf()">تعديل الملف الشخصي</button><button class="b s g" style="flex:1" onclick="shareMyProfile()">مشاركة الملف</button>`):
+      `<button class="b s ${isF||isReq?'g':''}" style="flex:1" onclick="toggleFollow('${esc(u)}')">${isF?'متابَع':isReq?'تم إرسال الطلب':'متابعة'}</button>
+       <button class="b s g" style="flex:1" onclick="openChat('${esc(u)}')">مراسلة</button>
+       <button class="b s ${isB?'g':'r'}" onclick="toggleBlock('${esc(u)}',${isB})">${isB?'فك الحظر':'حظر'}</button>`}
+    </div>
+    <div class="pf-tabs">
+      <button class="${pfTab==='posts'?'on':''}" onclick="pfTab='posts';render()" title="المنشورات"><i class="fa-solid fa-table-cells"></i></button>
+      <button class="${pfTab==='reels'?'on':''}" onclick="pfTab='reels';render()" title="الريلز"><i class="fa-solid fa-clapperboard"></i></button>
+      ${isMe&&!me.isGuest?`<button class="${pfTab==='saved'?'on':''}" onclick="pfTab='saved';render()" title="المحفوظات"><i class="fa-regular fa-bookmark"></i></button>`:''}
+    </div>
+    ${grid}`;
+}
+async function toggleFollow(to){try{await api('/api/follow','POST',{from:me.username,to});keep()}catch{}}
+async function toggleBlock(target,un){try{await api(un?'/api/unblock':'/api/block','POST',{username:me.username,target});keep()}catch{}}
+async function shareMyProfile(){
+  const url=location.origin+'/?u='+encodeURIComponent(me.username);
+  try{if(navigator.share){await navigator.share({title:me.name,text:'حسابي على Mi',url});return}}catch{}
+  try{await navigator.clipboard.writeText(url);toast('تم نسخ رابط ملفك الشخصي')}catch{prompt('انسخ الرابط:',url)}
+}
+
+// عرض منشور أو ريل من الشبكة في نافذة مع الإعجاب والتعليق
+async function refreshCaches(kind){
+  if(kind==='reel')reelsCache=await api('/api/reels');else postsCache=await api('/api/posts');
+}
+function openItem(kind,id){
+  const it=(kind==='reel'?reelsCache:postsCache).find(x=>x.id===id);
+  if(!it)return;
+  const L=(it.likes||[]).includes(me.username),mine=it.username===me.username,k=esc(kind),i=esc(id);
+  modal(`<div class="ph" style="padding:0 0 10px" onclick="openProfile('${esc(it.username)}')"><img src="${A(it.avatar)}"><b>${esc(it.name||it.username)}</b></div>
+    ${kind==='reel'?`<video src="${esc(it.video)}" controls autoplay playsinline style="width:100%;max-height:55vh;border-radius:10px;background:#000"></video>`:it.image?`<img src="${esc(it.image)}" style="width:100%;border-radius:10px">`:`<div class="pt" style="border-radius:10px">${esc(it.caption)}</div>`}
+    <div class="pa" style="padding:10px 0 4px"><i class="${L?'fa-solid red':'fa-regular'} fa-heart" onclick="itemLike('${k}','${i}')"></i>${mine?`<i class="fa-solid fa-trash" style="margin-right:auto;color:var(--rd)" onclick="itemDelete('${k}','${i}')"></i>`:''}</div>
+    <b style="font-size:14px">${(it.likes||[]).length} إعجاب</b>
+    ${it.caption&&(kind==='reel'||it.image)?`<p style="font-size:14px;margin-top:4px"><b>${esc(it.username)}</b> ${esc(it.caption)}</p>`:''}
+    <div style="margin-top:8px">${(it.comments||[]).map(c=>`<div class="nt"><b>@${esc(c.username)}</b> ${esc(c.text)}</div>`).join('')}</div>
+    <div class="cr"><input id="ic_${i}" placeholder="اكتب تعليقاً..."><button onclick="itemComment('${k}','${i}')">نشر</button></div>`);
+}
+async function itemLike(kind,id){
+  try{await api(`/api/${kind==='reel'?'reels':'posts'}/${id}/like`,'POST',{username:me.username});await refreshCaches(kind);openItem(kind,id)}catch{}
+}
+async function itemComment(kind,id){
+  const t=($('#ic_'+id)?.value||'').trim();if(!t)return;
+  try{await api(`/api/${kind==='reel'?'reels':'posts'}/${id}/comment`,'POST',{username:me.username,text:t});await refreshCaches(kind);openItem(kind,id)}catch{}
+}
+async function itemDelete(kind,id){
+  if(!confirm('حذف هذا المحتوى؟'))return;
+  try{await api(`/api/${kind==='reel'?'reels':'posts'}/${id}`,'DELETE',{username:me.username});closeModal();render()}catch{}
+}
+
+/* ===== تعديل الملف الشخصي (الصورة، الاسم، اسم المستخدم، النبذة، الروابط) ===== */
+function normUrl(u){
+  u=String(u||'').trim();
+  if(!u||/^(javascript|data|vbscript|file|blob):/i.test(u))return '';
+  if(!/^https?:\/\//i.test(u))u='https://'+u;
+  try{const o=new URL(u);return((o.protocol==='http:'||o.protocol==='https:')&&o.hostname.includes('.'))?o.href:''}catch{return ''}
+}
+function editProf(){
+  closeModal();
+  editAv='';editLinks=JSON.parse(JSON.stringify(me.links||[]));
+  modal(`<h3>تعديل الملف الشخصي</h3>
+    <div style="text-align:center;margin-bottom:10px"><img id="eav" class="pv" src="${A(me.avatar)}" onclick="pickEditAv()"><small style="color:var(--ac);cursor:pointer;margin-top:4px" onclick="pickEditAv()">تغيير الصورة</small></div>
+    <input id="en" value="${esc(me.name)}" placeholder="الاسم" maxlength="40">
+    <input id="eu" value="${esc(me.username)}" placeholder="اسم المستخدم" autocapitalize="none" maxlength="20" dir="ltr" style="text-align:right">
+    <textarea id="eb" rows="3" placeholder="النبذة التعريفية" maxlength="200">${esc(me.bio||'')}</textarea>
+    <div id="elinks"></div>
+    <button class="b g" onclick="toggleLinkForm()"><i class="fa-solid fa-link"></i> إضافة روابط</button>
+    <div id="lform" class="link-box hid" style="margin-top:8px">
+      <input id="lt" placeholder="ما اسم الموقع؟ (مثال: إنستجرام)" maxlength="30">
+      <input id="lurl" placeholder="إضافة رابط (مثال: instagram.com/اسمك)" autocapitalize="none" dir="ltr">
+      <button class="b s" style="width:100%" onclick="addLink()">إضافة</button>
+    </div>
+    <button class="b" onclick="saveProf()">حفظ التغييرات</button>`);
+  renderEditLinks();
+}
+async function pickEditAv(){const d=await pick('image/*',300);if(d){editAv=d;$('#eav').src=d}}
+function toggleLinkForm(){
+  if(editLinks.length>=5)return toast('الحد الأقصى 5 روابط');
+  $('#lform').classList.toggle('hid');
+  if(!$('#lform').classList.contains('hid'))$('#lt').focus();
+}
+function renderEditLinks(){
+  const box=$('#elinks');if(!box)return;
+  box.innerHTML=editLinks.map((l,i)=>`<div class="link-row"><i class="fa-solid fa-link" style="color:var(--ac)"></i><div><b>${esc(l.title)}</b><small>${esc(l.url)}</small></div><i class="fa-solid fa-trash" onclick="delLink(${i})"></i></div>`).join('');
+}
+function addLink(){
+  const t=$('#lt').value.trim(),u=normUrl($('#lurl').value);
+  if(!t)return toast('اكتب اسم الموقع');
+  if(!u)return toast('الرابط غير صالح');
+  if(editLinks.length>=5)return toast('الحد الأقصى 5 روابط');
+  editLinks.push({title:t,url:u});
+  $('#lt').value='';$('#lurl').value='';$('#lform').classList.add('hid');
+  renderEditLinks();
+}
+function delLink(i){editLinks.splice(i,1);renderEditLinks()}
+async function saveProf(){
+  const name=$('#en').value.trim(),nu=$('#eu').value.trim().toLowerCase().replace(/^@/,''),bio=$('#eb').value.trim();
+  if(!name)return toast('الاسم مطلوب');
+  if(!/^[a-z0-9_.]{3,20}$/.test(nu))return toast('اسم المستخدم: 3-20 حرفاً إنجليزياً أو أرقاماً أو _ أو .');
+  const body={name,bio,links:editLinks};
+  if(editAv)body.avatar=editAv;
+  try{
+    const r=await api('/api/users/'+me.username,'PUT',body);
+    me={...me,...r};
+    if(nu!==me.username){
+      const old=me.username;
+      const d=await api('/api/users/'+old+'/rename','POST',{newUsername:nu});
+      me={...me,...d.user};
+      localStorage.setItem('mi_token',d.token);
+      try{await idb.del('backup:'+old)}catch{}
+      if(sock&&sock.emit)sock.emit('user:online',me.username);
+      vu=me.username;
+    }
+    localStorage.setItem('mi_me',JSON.stringify(me));
+    $('#nav-av').src=me.avatar||AV;
+    closeModal();toast('تم حفظ التغييرات');render();
+    scheduleBackup();
+  }catch{}
+}
+
+/* ===== الإعدادات ===== */
+function openSettings(){
+  const dark=document.documentElement.dataset.theme==='dark';
+  const reqN=(me.followRequests||[]).length;
+  modal(`<h3><i class="fa-solid fa-gear"></i> الإعدادات</h3>
+    <div class="set-row" onclick="editProf()"><span><i class="fa-regular fa-user"></i>&nbsp; تعديل الملف الشخصي</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row"><label><i class="fa-solid fa-lock"></i><span>حساب خاص<small>المتابعة تحتاج موافقتك</small></span><input type="checkbox" class="sw" style="margin-right:auto" ${me.isPrivate?'checked':''} onchange="setPrivate(this.checked)"></label></div>
+    <div class="set-row" onclick="showFollowRequests()"><span><i class="fa-solid fa-user-clock"></i>&nbsp; طلبات المتابعة ${reqN?`<b style="color:var(--rd)">(${reqN})</b>`:''}</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" onclick="closeModal();pfTab='saved';render()"><span><i class="fa-regular fa-bookmark"></i>&nbsp; المنشورات المحفوظة</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row"><label><i class="fa-regular fa-moon"></i><span>الوضع الداكن</span><input type="checkbox" class="sw" style="margin-right:auto" ${dark?'checked':''} onchange="theme()"></label></div>
+    <div class="set-row" onclick="showBlocked()"><span><i class="fa-solid fa-ban"></i>&nbsp; الحسابات المحظورة</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" onclick="changePassModal()"><span><i class="fa-solid fa-key"></i>&nbsp; تغيير كلمة المرور</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" onclick="showSavedAccountsMgr()"><span><i class="fa-solid fa-users"></i>&nbsp; الحسابات المحفوظة على هذا الجهاز</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" onclick="exportMyData()"><span><i class="fa-solid fa-download"></i>&nbsp; تصدير نسخة من بياناتي</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" onclick="aboutModal()"><span><i class="fa-solid fa-circle-info"></i>&nbsp; حول التطبيق</span><i class="fa-solid fa-chevron-left"></i></div>
+    <div class="set-row" style="color:var(--rd)" onclick="deleteAccountModal()"><span><i class="fa-solid fa-trash" style="color:var(--rd)"></i>&nbsp; حذف الحساب نهائياً</span></div>
+    <button class="b r" style="margin-top:16px" onclick="confirmLogoutModal()"><i class="fa-solid fa-right-from-bracket"></i> تسجيل الخروج من الحساب</button>`);
+}
+async function setPrivate(v){
+  try{const r=await api('/api/users/'+me.username,'PUT',{isPrivate:!!v});me={...me,...r};localStorage.setItem('mi_me',JSON.stringify(me));toast(v?'أصبح حسابك خاصاً':'أصبح حسابك عاماً')}catch{}
+}
+async function showFollowRequests(){
+  try{await loadUsers()}catch{}
+  const list=(me.followRequests||[]).map(un=>users.find(x=>x.username===un)).filter(Boolean);
+  modal(`<h3>طلبات المتابعة</h3>`+(list.length?list.map(u=>`<div class="cl" style="padding:8px 0;cursor:default"><img class="av" src="${A(u.avatar)}"><div style="flex:1"><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div><button class="b s" onclick="respondReq('${esc(u.username)}',true)">قبول</button><button class="b s g" onclick="respondReq('${esc(u.username)}',false)">حذف</button></div>`).join(''):'<div class="em">لا توجد طلبات حالياً</div>')+`<button class="b g" onclick="openSettings()">رجوع</button>`);
+}
+async function respondReq(from,accept){
+  try{await api('/api/follow/respond','POST',{from,accept});await showFollowRequests()}catch{}
+}
+async function showBlocked(){
+  try{await loadUsers()}catch{}
+  const list=(me.blocked||[]).map(un=>users.find(x=>x.username===un)||{username:un,name:un,avatar:''});
+  modal(`<h3>الحسابات المحظورة</h3>`+(list.length?list.map(u=>`<div class="cl" style="padding:8px 0;cursor:default"><img class="av" src="${A(u.avatar)}"><div style="flex:1"><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div><button class="b s g" onclick="unblockFrom('${esc(u.username)}')">فك الحظر</button></div>`).join(''):'<div class="em">لا توجد حسابات محظورة</div>')+`<button class="b g" onclick="openSettings()">رجوع</button>`);
+}
+async function unblockFrom(t){try{await api('/api/unblock','POST',{username:me.username,target:t});await showBlocked()}catch{}}
+function changePassModal(){
+  modal(`<h3>تغيير كلمة المرور</h3>
+    <input id="op" type="password" placeholder="كلمة المرور الحالية">
+    <input id="np" type="password" placeholder="كلمة المرور الجديدة">
+    <input id="np2" type="password" placeholder="تأكيد كلمة المرور الجديدة">
+    <button class="b" onclick="changePass()">تغيير</button><button class="b g" onclick="openSettings()">رجوع</button>`);
+}
+async function changePass(){
+  const o=$('#op').value,n=$('#np').value;
+  if(n.length<4)return toast('كلمة المرور الجديدة قصيرة جداً');
+  if(n!==$('#np2').value)return toast('كلمتا المرور غير متطابقتين');
+  try{await api('/api/password','POST',{oldPassword:o,newPassword:n});closeModal();toast('تم تغيير كلمة المرور')}catch{}
+}
+function showSavedAccountsMgr(){
+  const list=getSavedAccounts();
+  modal(`<h3>الحسابات المحفوظة على هذا الجهاز</h3>`+(list.length?list.map(a=>`<div class="cl" style="padding:8px 0;cursor:default"><img class="av" src="${A(a.avatar)}"><div style="flex:1"><b>${esc(a.name||a.username)}</b><small>@${esc(a.username)} ${a.quickToken?'· دخول مباشر':'· يطلب كلمة المرور'}</small></div><button class="b s g" onclick="removeSavedAccount('${esc(a.username)}');showSavedAccountsMgr()">إزالة</button></div>`).join(''):'<div class="em">لا توجد حسابات محفوظة. تظهر هنا بعد تسجيل الخروج.</div>')+`<button class="b g" onclick="openSettings()">رجوع</button>`);
+}
+async function exportMyData(){
+  try{
+    const r=await jfetch('/api/backup');
+    if(!r.payload)return toast('لا توجد بيانات للتصدير');
+    const d=JSON.parse(r.payload);if(d.user)delete d.user.password;
+    const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='mi-data-'+me.username+'.json';
+    document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800);
+    toast('تم تجهيز ملف بياناتك');
+  }catch{toast('تعذر تصدير البيانات')}
+}
+function aboutModal(){
+  modal(`<h3>حول Mi</h3><p style="font-size:14px;line-height:1.7">Mi: تواصل بلا حدود. منشورات وقصص وريلز ومحادثات ومكالمات.<br>بياناتك تُحفظ نسخة منها في متصفحك وتُستعاد تلقائياً إذا نام السيرفر.</p><small style="margin:10px 0">الإصدار 2.0</small><button class="b g" onclick="openSettings()">رجوع</button>`);
+}
+function deleteAccountModal(){
+  modal(`<h3 style="color:var(--rd)">حذف الحساب نهائياً</h3>
+    <p style="font-size:13.5px;color:var(--tx2);margin-bottom:10px">سيتم حذف حسابك ومنشوراتك وريلزك وقصصك ومحادثاتك ولا يمكن التراجع.</p>
+    <input id="dp" type="password" placeholder="أدخل كلمة المرور للتأكيد">
+    <button class="b r" onclick="deleteAccount()">حذف حسابي</button><button class="b g" onclick="openSettings()">تراجع</button>`);
+}
+async function deleteAccount(){
+  const p=$('#dp').value;if(!p)return toast('أدخل كلمة المرور');
+  if(!confirm('هل أنت متأكد تماماً من حذف حسابك؟'))return;
+  try{
+    await api('/api/account/delete','POST',{password:p});
+    const u=me.username;
+    try{await idb.del('backup:'+u)}catch{}
+    setSavedAccounts(getSavedAccounts().filter(x=>x.username!==u));
+    ['mi_me','mi_token','mi_admin'].forEach(k=>localStorage.removeItem(k));
+    location.reload();
+  }catch{}
+}
+
+  /* ===== لوحة الإدارة (المستخدمون + الإشعارات + ثيمات الدردشة) ===== */
+function openAdmin(){
+  $('#auth').classList.add('hid');$('#app').classList.add('hid');$('#adm').classList.remove('hid');
+  if(!sock)conn();admRefresh();
+}
+async function admRefresh(){
+  if(!tok)return;
+  const ae=document.activeElement;
+  if(ae&&$('#adm').contains(ae)&&['INPUT','TEXTAREA'].includes(ae.tagName))return;
+  const H={'x-admin-token':tok};
+  const [d,th]=await Promise.all([api('/api/admin/overview','GET',null,H),api('/api/chat-themes')]);
+  chatThemesCache=th;
+  $('#adm').innerHTML=`<div class="ac"><div class="bar"><b>لوحة تحكم Mi</b><button class="b s r" onclick="logout()">خروج</button></div>
+  <div class="sg"><div class="sb"><b>${d.users.length}</b><small>المستخدمون</small></div><div class="sb"><b>${d.onlineCount}</b><small>متصل الآن</small></div><div class="sb"><b>${d.postsCount}</b><small>المنشورات</small></div><div class="sb"><b>${d.reelsCount}</b><small>الريلز</small></div></div>
+  <input id="bcast" placeholder="إرسال إشعار عام للجميع..."><button class="b" onclick="sendBcast()">نشر الإشعار</button>
+  <h3 style="margin:18px 0 8px">ثيمات الدردشة</h3>
+  <input id="tn" placeholder="اسم الثيم">
+  <button class="b g" onclick="pickThemeBg()"><i class="fa-regular fa-image"></i> اختيار صورة خلفية (اختياري)</button>
+  <small id="tbg-note" style="margin:6px 0">${admThemeImg?'تم اختيار صورة الخلفية':'بدون خلفية'}</small>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+    <label><small>لون رسائلي</small><input type="color" id="tc1" value="#0095f6"></label>
+    <label><small>لون نص رسائلي</small><input type="color" id="tc2" value="#ffffff"></label>
+    <label><small>لون رسائل الطرف الآخر</small><input type="color" id="tc3" value="#efefef"></label>
+    <label><small>لون نص الطرف الآخر</small><input type="color" id="tc4" value="#262626"></label>
+  </div>
+  <button class="b" onclick="addTheme()">إضافة الثيم</button>
+  <div style="margin-top:10px">${th.map(t=>`<div class="theme-card" style="cursor:default">${t.bgImage?`<img src="${esc(t.bgImage)}" style="width:42px;height:42px;border-radius:8px;object-fit:cover">`:`<div style="width:42px;height:42px;border-radius:8px;background:${esc(t.meColor)}"></div>`}<b style="flex:1">${esc(t.name)}</b><button class="b s r" onclick="delTheme('${esc(t.id)}')">حذف</button></div>`).join('')||'<small>لا توجد ثيمات مضافة</small>'}</div>
+  <h3 style="margin:18px 0 8px">المستخدمون</h3>
+  <div class="tw"><table><thead><tr><th>المستخدم</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${d.users.map(u=>`<tr><td><b>${esc(u.name)}</b><br><small>@${esc(u.username)}</small></td><td>${u.frozen?'مجمد':'نشط'}</td><td><button class="b s g" onclick="admFreeze('${esc(u.username)}',${!u.frozen})">${u.frozen?'فك التجميد':'تجميد'}</button> <button class="b s r" onclick="admDelUser('${esc(u.username)}')">حذف</button></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+async function pickThemeBg(){
+  const d=await pick('image/*',900);
+  if(d){admThemeImg=d;const n=$('#tbg-note');if(n)n.textContent='تم اختيار صورة الخلفية'}
+}
+async function addTheme(){
+  const name=$('#tn').value.trim();if(!name)return toast('اكتب اسم الثيم');
+  await api('/api/admin/chat-themes','POST',{name,bgImage:admThemeImg,meColor:$('#tc1').value,meText:$('#tc2').value,thColor:$('#tc3').value,thText:$('#tc4').value},{'x-admin-token':tok});
+  admThemeImg='';toast('تمت إضافة الثيم');$('#tn').blur();admRefresh();
+}
+async function delTheme(id){
+  if(!confirm('حذف هذا الثيم؟'))return;
+  await api('/api/admin/chat-themes/'+id,'DELETE',null,{'x-admin-token':tok});admRefresh();
+}
+async function sendBcast(){const t=$('#bcast').value.trim();if(!t)return;await api('/api/admin/broadcast','POST',{text:t},{'x-admin-token':tok});$('#bcast').value='';toast('تم الإرسال')}
+async function admFreeze(username,freeze){await api('/api/admin/freeze','POST',{username,freeze},{'x-admin-token':tok});admRefresh()}
+async function admDelUser(username){if(!confirm('حذف المستخدم وكل محتواه؟'))return;await api('/api/admin/users/'+username,'DELETE',null,{'x-admin-token':tok});admRefresh()}
+
+/* ===== النسخة الاحتياطية داخل المتصفح (IndexedDB) والاستعادة التلقائية للسيرفر ===== */
+const idb={
+  db:null,
+  open(){return this.db||(this.db=new Promise((res,rej)=>{const r=indexedDB.open('mi_store',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async get(k){const d=await this.open();return new Promise((res,rej)=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
+  async set(k,v){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})},
+  async del(k){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
+};
+let curEpoch=null,bkTimer=null,bkBusy=false;
+async function jfetch(u,m='GET',b){
+  const t=localStorage.getItem('mi_token');
+  const r=await fetch(u,{method:m,cache:'no-store',headers:{'Content-Type':'application/json',...(t?{'x-token':t}:{})},body:b?JSON.stringify(b):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw {status:r.status,error:d.error};
+  return d;
+}
+// إذا اختلف "جيل" بيانات السيرفر عن جيل نسختي المحفوظة = السيرفر فقد بياناته، فأرسل نسختي ليدمجها
+async function restoreIfNeeded(epoch){
+  const bk=await idb.get('backup:'+me.username);
+  if(bk&&bk.payload&&bk.epoch&&bk.epoch!==epoch){
+    try{await jfetch('/api/restore','POST',{payload:bk.payload,sig:bk.sig})}
+    catch(e){if(!e||!e.status)throw e}
+  }
+  curEpoch=epoch;
+}
+async function backupNow(){
+  if(bkBusy||!me||me.isGuest||!localStorage.getItem('mi_token'))return;
+  bkBusy=true;
+  try{
+    const key='backup:'+me.username,cur=await idb.get(key);
+    let r=await jfetch('/api/backup?v='+encodeURIComponent((cur&&cur.v)||''));
+    if(r.epoch!==curEpoch){await restoreIfNeeded(r.epoch);r=await jfetch('/api/backup')}
+    if(r.missing||r.unchanged)return;
+    await idb.set(key,{payload:r.payload,sig:r.sig,v:r.v,epoch:r.epoch,at:Date.now()});
+  }catch{}
+  finally{bkBusy=false}
+}
+function scheduleBackup(){clearTimeout(bkTimer);bkTimer=setTimeout(backupNow,2500)}
+function startBackupLoop(){
+  if(!startBackupLoop.on){
+    startBackupLoop.on=1;
+    setInterval(()=>{if(!document.hidden)backupNow()},30000);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)backupNow()});
+    navigator.storage?.persist?.().catch(()=>{});
+  }
+  backupNow();
+}
+
+/* ===== بدء التشغيل: استرجاع الجلسة المحفوظة بدل العودة لصفحة الدخول ===== */
+function showAuth(){
+  $('#app').classList.add('hid');$('#adm').classList.add('hid');$('#auth').classList.remove('hid');
+  document.documentElement.className='';
+  renderSavedAccounts();
+}
+function shell(){$('#auth').classList.add('hid');document.documentElement.className=''}
+async function waitServer(){
+  for(;;){
+    try{const r=await fetch('/api/boot',{cache:'no-store'});if(r.ok){$('#wake').classList.add('hid');return await r.json()}}catch{}
+    $('#wake').classList.remove('hid');
+    await new Promise(r=>setTimeout(r,3000));
+  }
+}
+async function bootstrap(){
+  window.__miOk=1;
+  try{await bootstrap2()}catch(e){console.error(e);showAuth()}
+}
+async function bootstrap2(){
+  const ta=localStorage.getItem('mi_admin'),tt=localStorage.getItem('mi_token');
+  let sm=null;try{sm=JSON.parse(localStorage.getItem('mi_me')||'null')}catch{}
+  if(ta){
+    shell();
+    await waitServer();
+    try{await api('/api/admin/overview','GET',null,{'x-admin-token':ta});tok=ta;openAdmin()}
+    catch(e){if(e&&e.status){localStorage.removeItem('mi_admin');showAuth()}}
+    return;
+  }
+  if(!sm||(!sm.isGuest&&!tt))return showAuth();
+  me=sm;
+  shell();$('#app').classList.remove('hid');
+  $('#main').innerHTML='<div class="em">جاري التحميل...</div>';
+  const b=await waitServer();
+  if(sm.isGuest)return start(true,true);
+  try{
+    await restoreIfNeeded(b.epoch);
+    const d=await api('/api/session','POST',{token:tt});
+    me=d.user;localStorage.setItem('mi_me',JSON.stringify(me));
+  }catch(e){
+    if(e&&e.status){['mi_me','mi_token'].forEach(k=>localStorage.removeItem(k));me=null;return showAuth()}
+  }
+  start();
+}
+bootstrap();
+</script>
+</body>
+</html>
+<!-- END-OF-FILE-MI -->
+  
   
   
                                                                                                                                                                          
