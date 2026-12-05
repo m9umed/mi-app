@@ -319,3 +319,98 @@ function viewStories(u){
 }
 
                                                                                                                   
+/* ===== الريلز العمودية ===== */
+async function reels(){
+  const rs=await api('/api/reels');reelsCache=rs;
+  $('#main').innerHTML=`<div class="bar"><b>الريلز</b><button class="b s" onclick="addReel()">+ ريل جديد</button></div>`+(rs.length?rs.map(r=>{
+    const L=(r.likes||[]).includes(me.username);
+    return `<div class="rl"><video src="${esc(r.video)}" controls loop playsinline></video><div class="ro"><b onclick="openProfile('${esc(r.username)}')">@${esc(r.username)}</b><p>${esc(r.caption||'')}</p></div><div class="rside"><button class="rb" onclick="likeReel('${esc(r.id)}')"><i class="${L?'fa-solid red':'fa-regular'} fa-heart"></i></button><span>${(r.likes||[]).length}</span><button class="rb" onclick="openReelComments('${esc(r.id)}')"><i class="fa-regular fa-comment"></i></button><span>${(r.comments||[]).length}</span></div></div>`;
+  }).join(''):'<div class="em">لا توجد ريلز بعد</div>');
+}
+function addReel(){
+  rVid='';
+  modal(`<h3>ريل جديد</h3><input id="rcap" placeholder="وصف الفيديو..."><video id="rpv" class="hid" style="width:100%;aspect-ratio:9/16;max-height:280px;object-fit:cover;border-radius:8px;margin-bottom:8px" controls></video><button class="b g" onclick="pickReel()"><i class="fa-solid fa-video"></i> اختيار فيديو</button><button class="b" onclick="saveReel()">نشر الريل</button>`);
+}
+async function pickReel(){const d=await pick('video/*',0);if(d){rVid=d;$('#rpv').src=d;$('#rpv').classList.remove('hid')}}
+async function saveReel(){
+  if(!rVid)return toast('اختر فيديو أولاً');
+  try{await api('/api/reels','POST',{username:me.username,name:me.name,avatar:me.avatar,video:rVid,caption:$('#rcap').value.trim()});closeModal();go('reels')}catch{}
+}
+async function likeReel(id){try{await api('/api/reels/'+id+'/like','POST',{username:me.username});keep()}catch{}}
+function openReelComments(id){
+  const r=reelsCache.find(x=>x.id===id);if(!r)return;
+  modal(`<h3>تعليقات الريل</h3><div>${(r.comments||[]).map(c=>`<div class="nt"><b>@${esc(c.username)}</b> ${esc(c.text)}<small>${esc(c.time||'')}</small></div>`).join('')||'<div class="em">لا توجد تعليقات بعد</div>'}</div><div class="cr"><input id="rcm" placeholder="اكتب تعليقاً..."><button onclick="addReelComment('${esc(id)}')">نشر</button></div>`);
+}
+async function addReelComment(id){
+  const t=$('#rcm').value.trim();if(!t)return;
+  await api('/api/reels/'+id+'/comment','POST',{username:me.username,text:t});
+  await reels();openReelComments(id);
+}
+
+/* ===== الدردشات والرسائل الصوتية ===== */
+async function chats(){
+  dot('#dm',0);
+  const convs=await api('/api/conversations/'+me.username);
+  $('#main').innerHTML=`<div class="bar"><b>الدردشات</b><button class="b s" onclick="searchUsers()">بحث عن صديق</button></div>`+(convs.length?convs.map(c=>`<div class="cl" onclick="openChat('${esc(c.username)}')"><img class="av" src="${A(c.avatar)}">${c.online?'<span class="od"></span>':''}<div><b>${esc(c.name||c.username)}</b><small>${esc(c.lastMessage||'ابدأ المحادثة')}</small></div></div>`).join(''):'<div class="em">لا توجد محادثات بعد</div>');
+}
+async function openChat(u){
+  peer=u;cImg='';
+  $('#chat').innerHTML=`<div class="ch"><i class="fa-solid fa-arrow-right" onclick="closeChat()"></i><img id="chav" src="${AV}"><div><b id="chn">${esc(u)}</b><small id="chs">...</small></div></div><div id="ms" class="ms"></div><div class="ci"><i class="fa-regular fa-image" onclick="pickChatImg()"></i><i id="vbtn" class="fa-solid fa-microphone" onclick="toggleVoice()"></i><input id="ci" placeholder="اكتب رسالة..."><button onclick="sendMsg()"><i class="fa-solid fa-paper-plane"></i></button></div>`;
+  $('#chat').classList.remove('hid');
+  $('#ci').addEventListener('keydown',e=>{if(e.key==='Enter')sendMsg()});
+  await loadChat();
+}
+function closeChat(){
+  if(rec&&rec.state!=='inactive')rec.stop();
+  peer=null;$('#chat').classList.add('hid');$('#chat').innerHTML='';if(tab==='chats')render();
+}
+async function pickChatImg(){const d=await pick('image/*',700);if(d){cImg=d;toast('تم إرفاق صورة، اضغط إرسال')}}
+async function toggleVoice(){
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  if(!navigator.mediaDevices?.getUserMedia)return toast('المتصفح لا يدعم التسجيل الصوتي');
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    recChunks=[];rec=new MediaRecorder(stream);
+    rec.ondataavailable=e=>{if(e.data.size>0)recChunks.push(e.data)};
+    rec.onstop=async()=>{
+      stream.getTracks().forEach(tr=>tr.stop());
+      $('#vbtn')?.classList.remove('rec');
+      const blob=new Blob(recChunks,{type:rec.mimeType||'audio/webm'});
+      const fr=new FileReader();
+      fr.onload=async()=>{
+        if(peer)await api('/api/messages','POST',{from:me.username,to:peer,audioUrl:fr.result});
+      };
+      fr.readAsDataURL(blob);
+    };
+    rec.start();$('#vbtn')?.classList.add('rec');toast('جاري التسجيل... اضغط الميكروفون للإرسال');
+  }catch{toast('يرجى السماح بالوصول إلى الميكروفون')}
+}
+function playVoice(id,btn){
+  const au=$('#au_'+id);if(!au)return;
+  $$('audio').forEach(a=>{if(a!==au){a.pause();a.currentTime=0}});
+  if(au.paused){au.play();btn.innerHTML='<i class="fa-solid fa-pause"></i>';au.onended=()=>btn.innerHTML='<i class="fa-solid fa-play"></i>'}
+  else{au.pause();btn.innerHTML='<i class="fa-solid fa-play"></i>'}
+}
+async function loadChat(){
+  if(!peer)return;
+  const d=await api(`/api/messages/${me.username}/${peer}`);
+  const uObj=users.find(x=>x.username===peer);
+  $('#chav').src=peer==='mi'?AV:(uObj?.avatar||AV);
+  $('#chn').textContent=peer==='mi'?'Mi (الإدارة)':(uObj?.name||peer);
+  $('#chs').textContent=d.peerOnline?'متصل الآن':('آخر ظهور: '+(d.peerLastSeen||'متاح'));
+  $('#ms').innerHTML=d.messages.map(m=>{
+    const mine=m.from===me.username;
+    const sp=m.sharedPost?`<div class="spcard"><b>@${esc(m.sharedPost.username)}</b>${m.sharedPost.image?`<img src="${esc(m.sharedPost.image)}">`:''}<p>${esc(m.sharedPost.caption||'')}</p></div>`:'';
+    const vo=m.audioUrl?`<div class="vplay"><button onclick="playVoice('${esc(m.id)}',this)"><i class="fa-solid fa-play"></i></button><span>رسالة صوتية</span><audio id="au_${esc(m.id)}" src="${esc(m.audioUrl)}" preload="metadata"></audio></div>`:'';
+    return `<div class="mb ${mine?'me':'th'}">${m.deleted?'<i>رسالة محذوفة</i>':`${sp}${vo}${m.imageUrl?`<img src="${esc(m.imageUrl)}">`:''}${esc(m.text)}`}<div class="mm"><span>${esc(m.time)}${m.edited?' · معدّلة':''}</span>${mine&&!m.deleted?`<span><i class="fa-solid fa-pen" onclick="editMsg('${esc(m.id)}')"></i> <i class="fa-solid fa-trash" onclick="delMsg('${esc(m.id)}')"></i></span>`:''}</div></div>`;
+  }).join('')||'<div class="em">لا توجد رسائل بعد</div>';
+  $('#ms').scrollTop=$('#ms').scrollHeight;
+}
+async function sendMsg(){
+  const t=$('#ci').value.trim();if(!t&&!cImg)return;
+  try{await api('/api/messages','POST',{from:me.username,to:peer,text:t,imageUrl:cImg});$('#ci').value='';cImg='';await loadChat()}catch{}
+}
+async function editMsg(id){const t=prompt('تعديل الرسالة:');if(!t||!t.trim())return;try{await api('/api/messages/'+id,'PUT',{text:t.trim()});await loadChat()}catch{}}
+async function delMsg(id){if(!confirm('حذف الرسالة؟'))return;try{await api('/api/messages/'+id,'DELETE');await loadChat()}catch{}}
+
+  
