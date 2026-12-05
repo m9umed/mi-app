@@ -367,6 +367,257 @@ async function loginSavedAccount(username){
   $('#lp').focus();
   toast('أدخل كلمة المرور للمتابعة');
 }
+$('#rv').src=AV;
+function authMode(m){
+  $('#saved-box').classList.add('hid');
+  $('#fl').classList.toggle('hid',m!=='l');
+  $('#fr').classList.toggle('hid',m!=='r');
+  $('#back-saved').classList.toggle('hid',!getSavedAccounts().length||m!=='l');
+  if(m==='l'){$('#lu').value='';$('#lp').value=''}
+}
+async function pickReg(){const d=await pick('image/*',300);if(d){regAv=d;$('#rv').src=d}}
+function guestLogin(){
+  const gid='guest_'+Math.random().toString(36).slice(2,7);
+  me={name:'ضيف',username:gid,avatar:'',bio:'حساب ضيف مؤقت',links:[],savedPosts:[],isGuest:true,followers:[],following:[],followRequests:[],blocked:[]};
+  localStorage.setItem('mi_me',JSON.stringify(me));
+  start(true);
+}
+async function doLogin(username,password){
+  ['mi_me','mi_token','mi_admin'].forEach(k=>localStorage.removeItem(k));
+  me=null;tok=null;
+  const d=await api('/api/login','POST',{username:username.trim().toLowerCase(),password});
+  if(d.isAdmin){tok=d.adminToken;localStorage.setItem('mi_admin',tok);openAdmin()}
+  else{
+    me=d.user;localStorage.setItem('mi_me',JSON.stringify(me));localStorage.setItem('mi_token',d.token);
+    setSavedAccounts(getSavedAccounts().filter(x=>x.username!==me.username));
+    start();
+  }
+}
+$('#fl').addEventListener('submit',async e=>{
+  e.preventDefault();
+  try{await doLogin($('#lu').value.trim(),$('#lp').value)}catch{}
+});
+$('#fr').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const name=$('#rn').value.trim(),username=$('#ru').value.trim().toLowerCase(),password=$('#rp').value;
+  if(!/^[a-z0-9_.]{3,20}$/.test(username))return toast('اسم المستخدم: 3-20 حرفاً إنجليزياً أو أرقاماً أو _ أو .');
+  if(password.length<4)return toast('كلمة المرور قصيرة جداً');
+  if(password!==$('#rc').value)return toast('كلمتا المرور غير متطابقتين');
+  try{
+    await api('/api/register','POST',{name,username,password,avatar:regAv});
+    await doLogin(username,password);
+  }catch{}
+});
 
+function confirmLogoutModal(){
+  if(me&&me.isGuest)return executeLogout(false);
+  modal(`
+    <h3>تسجيل الخروج</h3>
+    <p style="font-size:14px;color:var(--tx2);margin-bottom:14px">هل أنت متأكد من تسجيل خروجك من حساب <b>@${esc(me.username)}</b>؟</p>
+    <label style="display:flex;align-items:center;gap:10px;padding:10px;background:var(--bg3);border:1px solid var(--bd);border-radius:10px;cursor:pointer;margin-bottom:14px;font-size:13.5px">
+      <input type="checkbox" id="save-login-chk" checked style="width:18px;height:18px;margin:0;flex-shrink:0">
+      <span>حفظ بيانات الدخول (للدخول المباشر لاحقاً بدون كلمة مرور)</span>
+    </label>
+    <div style="display:flex;gap:8px">
+      <button class="b r" onclick="executeLogout($('#save-login-chk').checked)">متأكد</button>
+      <button class="b g" onclick="closeModal()">تراجع</button>
+    </div>
+  `);
+}
+async function executeLogout(saveData){
+  closeModal();
+  endCall(false);
+  const u=me&&me.username;
+  if(me&&!me.isGuest){
+    let quickToken='';
+    if(saveData){
+      try{const r=await api('/api/quick-token','POST');quickToken=r.quickToken||''}catch{}
+    }
+    const list=getSavedAccounts().filter(x=>x.username!==me.username);
+    list.unshift({username:me.username,name:me.name,avatar:me.avatar,quickToken:saveData?quickToken:''});
+    setSavedAccounts(list);
+  }
+  ['mi_me','mi_token','mi_admin'].forEach(k=>localStorage.removeItem(k));
+  if(!saveData){try{if(u)await idb.del('backup:'+u)}catch{}}
+  location.reload();
+}
+function logout(){executeLogout(false)}
+
+function conn(){
+  if(typeof io==='undefined'){sock=null;return}
+  sock=io();
+  sock.on('connect',()=>{if(me)sock.emit('user:online',me.username)});
+  sock.on('admin:refresh',()=>{if(tok)admRefresh()});
+  sock.on('chatThemes:updated',list=>{chatThemesCache=list||[];if(peer)applyChatTheme()});
+  sock.on('stories:updated',()=>{if(tab==='home'&&$('#sv').classList.contains('hid'))keep()});
+  sock.on('message:new',m=>{
+    if(!me||(m.to!==me.username&&m.from!==me.username))return;
+    if(peer&&(m.from===peer||m.to===peer))loadChat();
+    else if(m.to===me.username){dot('#dm',1);if(tab==='chats'&&$('#chat').classList.contains('hid'))render()}
+  });
+  sock.on('message:updated',()=>{if(peer)loadChat()});
+  sock.on('notification:new',d=>{if(me&&(d.to===me.username||d.to==='ALL'))dot('#dn',1)});
+  sock.on('typing:status',d=>{
+    if(!peer||!me)return;
+    if(d.from===peer&&d.to===me.username){
+      const tb=$('#typing-bar');
+      if(tb)tb.classList.toggle('hid',!d.typing);
+    }
+  });
+  sock.on('call:offer',d=>{if(me)handleIncomingCall(d)});
+  sock.on('call:answer',d=>{handleCallAnswer(d)});
+  sock.on('call:ice',d=>{handleRemoteIce(d)});
+  sock.on('call:end',()=>{if(callPeer||pc){endCall(false);toast('تم إنهاء المكالمة')}});
+  sock.on('call:unavailable',()=>{endCall(false);toast('المستخدم غير متصل الآن')});
+}
+async function loadUsers(){
+  users=await api('/api/users');
+  if(!me||me.isGuest)return;
+  const f=users.find(x=>x.username===me.username);
+  if(!f){toast('هذا الحساب غير موجود');return executeLogout(false)}
+  me=f;localStorage.setItem('mi_me',JSON.stringify(me));
+  $('#nav-av').src=me.avatar||AV;
+}
+async function start(isGuest=false,quiet=false){
+  try{await loadUsers()}catch{}
+  try{chatThemesCache=await api('/api/chat-themes')}catch{}
+  $('#nav-av').src=(me&&me.avatar)||AV;
+  $('#auth').classList.add('hid');$('#app').classList.remove('hid');
+  if(!sock)conn();else if(sock.emit)sock.emit('user:online',me.username);
+  if(isGuest&&!quiet)toast('أهلاً بك في وضع الضيف');
+  go('home');
+  if(!isGuest)startBackupLoop();
+  // رابط مشاركة الملف الشخصي: ?u=اسم_المستخدم
+  try{
+    const q=(new URLSearchParams(location.search).get('u')||'').toLowerCase();
+    if(q){history.replaceState(null,'',location.pathname);if(users.find(x=>x.username===q))openProfile(q)}
+  }catch{}
+}
+
+/* ===== التنقل والمنشورات والقصص ===== */
+function setNav(t){$$('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
+function go(t){
+  if(t==='plus')return plusMenu();
+  if(t==='profile'){if(tab!=='profile'||vu!==me.username)pfTab='posts';vu=me.username}
+  tab=t;setNav(t);render();
+}
+function openProfile(u){closeModal();pfTab='posts';vu=u;tab='profile';setNav(u===me.username?'profile':'');render();scrollTo(0,0)}
+async function render(){
+  try{
+    if(tab==='home')await home();else if(tab==='reels')await reels();
+    else if(tab==='chats')await chats();else await profile(vu||me.username);
+  }catch{
+    $('#main').innerHTML='<div class="em">تعذر التحميل، حاول مجدداً</div>';
+  }
+}
+async function keep(){const y=scrollY;await render();scrollTo(0,y)}
+
+function plusMenu(){
+  modal(`<h3>إنشاء جديد</h3>
+    <button class="b" onclick="closeModal();addPost()"><i class="fa-regular fa-square-plus"></i> نشر منشور</button>
+    <button class="b g" onclick="closeModal();addReel()"><i class="fa-solid fa-clapperboard"></i> نشر ريلز</button>
+    <button class="b g" onclick="closeModal();addStory()"><i class="fa-solid fa-circle-plus"></i> إضافة قصة</button>`);
+}
+
+let lastTap=0,lastTapId='';
+function handleDoubleTap(el,id){
+  const nowTs=Date.now();
+  if(nowTs-lastTap<320&&lastTapId===id){
+    const h=el.querySelector('.big-heart');
+    if(h){h.classList.add('pop');setTimeout(()=>h.classList.remove('pop'),650)}
+    const p=postsCache.find(x=>x.id===id);
+    if(p&&!(p.likes||[]).includes(me.username))likePost(id);
+  }
+  lastTap=nowTs;lastTapId=id;
+}
+
+const post=p=>{
+  const L=(p.likes||[]).includes(me.username);
+  const S=(me.savedPosts||[]).includes(p.id);
+  return `<article class="pc"><div class="ph" onclick="openProfile('${esc(p.username)}')"><img src="${A(p.avatar)}"><b>${esc(p.name||p.username)}</b>${p.username===me.username?`<i class="fa-solid fa-trash x" onclick="event.stopPropagation();delPost('${esc(p.id)}')"></i>`:''}</div>
+  ${p.image?`<div class="pm-wrap" onclick="handleDoubleTap(this,'${esc(p.id)}')"><img class="pm" src="${esc(p.image)}" loading="lazy"><i class="fa-solid fa-heart big-heart"></i></div>`:`<div class="pt">${esc(p.caption)}</div>`}
+  <div class="pa">
+    <i class="${L?'fa-solid red':'fa-regular'} fa-heart" onclick="likePost('${esc(p.id)}')"></i>
+    <i class="fa-regular fa-comment" onclick="$('#c${esc(p.id)}').focus()"></i>
+    <i class="fa-regular fa-paper-plane" onclick="sharePost('${esc(p.id)}')"></i>
+    <i class="${S?'fa-solid':'fa-regular'} fa-bookmark bk-ic" onclick="toggleSavePost('${esc(p.id)}')"></i>
+  </div>
+  <div class="pb"><b>${(p.likes||[]).length} إعجاب</b>${p.image&&p.caption?`<p><b>${esc(p.username)}</b> ${esc(p.caption)}</p>`:''}${(p.comments||[]).slice(-3).map(c=>`<p><b>${esc(c.username)}</b> ${esc(c.text)}</p>`).join('')}<small>${esc(p.createdAt)}</small>
+  <div class="cr"><input id="c${esc(p.id)}" placeholder="أضف تعليقاً..."><button onclick="comment('${esc(p.id)}')">نشر</button></div></div></article>`;
+};
+async function home(){
+  const [st,ps]=await Promise.all([api('/api/stories'),api('/api/posts')]);
+  stories=st;postsCache=ps;
+  const g={};st.forEach(s=>(g[s.username]=g[s.username]||[]).push(s));
+  const mine=g[me.username];
+  let h=`<div class="stories"><div class="st" onclick="${mine?`viewStories('${esc(me.username)}')`:'addStory()'}"><div class="rw"><div class="ring ${mine?'':'none'}"><img src="${A(me.avatar)}"></div><span class="plus" onclick="event.stopPropagation();addStory()">+</span></div><small>قصتك</small></div>`;
+  Object.keys(g).filter(n=>n!==me.username).forEach(n=>{
+    const seen=g[n].every(s=>(s.viewers||[]).includes(me.username));
+    h+=`<div class="st" onclick="viewStories('${esc(n)}')"><div class="ring ${seen?'none':''}"><img src="${A(g[n][0].avatar)}"></div><small>${esc(g[n][0].name||n)}</small></div>`;
+  });
+  $('#main').innerHTML=h+'</div>'+(ps.length?ps.map(post).join(''):'<div class="em">لا توجد منشورات بعد. كن أول من ينشر!</div>');
+}
+async function likePost(id){try{await api('/api/posts/'+id+'/like','POST',{username:me.username});keep()}catch{}}
+async function toggleSavePost(id){
+  if(me.isGuest)return toast('سجّل الدخول لحفظ المنشورات');
+  try{
+    const r=await api('/api/posts/'+id+'/save','POST',{username:me.username});
+    me.savedPosts=r.savedPosts||[];
+    localStorage.setItem('mi_me',JSON.stringify(me));
+    toast(me.savedPosts.includes(id)?'تم حفظ المنشور':'تمت الإزالة من المحفوظات');
+    keep();
+  }catch{}
+}
+async function comment(id){const t=$('#c'+id).value.trim();if(!t)return;try{await api('/api/posts/'+id+'/comment','POST',{username:me.username,text:t});keep()}catch{}}
+async function delPost(id){if(!confirm('حذف المنشور؟'))return;try{await api('/api/posts/'+id,'DELETE',{username:me.username});keep()}catch{}}
+async function sharePost(id){
+  const p=postsCache.find(x=>x.id===id);if(!p)return;
+  users=await api('/api/users');
+  const friends=users.filter(u=>u.username!==me.username&&!(u.blocked||[]).includes(me.username));
+  modal(`<h3>مشاركة المنشور لصديق</h3>`+(friends.length?friends.map(u=>`<div class="cl" style="padding:8px 0" onclick="sendSharedPost('${esc(u.username)}','${esc(id)}')"><img class="av" src="${A(u.avatar)}"><div><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div></div>`).join(''):'<div class="em">لا يوجد أصدقاء للمشاركة</div>'));
+}
+async function sendSharedPost(to,id){
+  const p=postsCache.find(x=>x.id===id);if(!p)return;
+  await api('/api/messages','POST',{from:me.username,to,text:'شارك منشوراً',sharedPost:{id:p.id,username:p.username,caption:p.caption,image:p.image}});
+  closeModal();toast('تمت مشاركة المنشور');
+}
+function addPost(){
+  pImg='';
+  modal(`<h3>منشور جديد</h3><textarea id="pcap" rows="3" placeholder="اكتب شيئاً..."></textarea><img id="ppv" class="pm hid" style="border-radius:8px;margin-bottom:6px"><button class="b g" onclick="pickPost()"><i class="fa-regular fa-image"></i> اختيار صورة</button><button class="b" onclick="savePost()">نشر</button>`);
+}
+async function pickPost(){const d=await pick('image/*',900);if(d){pImg=d;$('#ppv').src=d;$('#ppv').classList.remove('hid')}}
+async function savePost(){
+  const c=$('#pcap').value.trim();if(!c&&!pImg)return toast('اكتب نصاً أو اختر صورة');
+  const img=pImg;pImg='';
+  closeModal();
+  tab='home';setNav('home');home();
+  try{
+    await uploadWithProgress('/api/posts',{username:me.username,name:me.name,avatar:me.avatar,image:img,caption:c},'جاري نشر المنشور...');
+    toast('تم نشر المنشور بنجاح');
+    if(tab==='home')keep();
+  }catch{}
+}
+async function addStory(){
+  const d=await pick('image/*',900);if(!d)return;
+  tab='home';setNav('home');home();
+  try{
+    await uploadWithProgress('/api/stories',{username:me.username,name:me.name,avatar:me.avatar,image:d},'جاري تحميل القصة...');
+    toast('تمت إضافة القصة');
+    if(tab==='home')keep();
+  }catch{}
+}
+function viewStories(u){
+  const l=stories.filter(s=>s.username===u).reverse();let i=0,t;const v=$('#sv');v.classList.remove('hid');
+  const close=()=>{clearTimeout(t);v.classList.add('hid');v.innerHTML='';if(tab==='home')render()};
+  const show=()=>{
+    clearTimeout(t);if(i>=l.length)return close();const s=l[i];
+    if(!(s.viewers||[]).includes(me.username))api('/api/stories/'+s.id+'/view','POST',{viewer:me.username}).catch(()=>{});
+    v.innerHTML=`<div class="sbar">${l.map((_,k)=>`<i class="${k<i?'d':k==i?'a':''}"></i>`).join('')}</div><div class="sh"><img src="${A(s.avatar)}"><b>${esc(s.name||s.username)}</b><i class="fa-solid fa-xmark" id="sx"></i></div><img class="si" src="${esc(s.image)}"><div class="sv">${s.username===me.username?'<i class="fa-regular fa-eye"></i> '+(s.viewers||[]).length:''}</div>`;
+    $('#sx').onclick=close;v.querySelector('.si').onclick=()=>{i++;show()};t=setTimeout(()=>{i++;show()},5000);
+  };
+  show();
+}
+
+  
                                                                                                                                                                          
   
